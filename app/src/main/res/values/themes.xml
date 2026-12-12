@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.FitPulse" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF10141A</item>
+        <item name="android:statusBarColor">#FF10141A</item>
+        <item name="android:navigationBarColor">#FF10141A</item>
+    </style>
+</resources>
