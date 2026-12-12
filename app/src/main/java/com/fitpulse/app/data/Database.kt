@@ -1,0 +1,204 @@
+package com.fitpulse.app.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Delete
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+/** День недельного плана. id = номер дня недели по ISO (1 = понедельник). */
+@Entity(tableName = "plan_days")
+data class PlanDayEntity(
+    @PrimaryKey val id: Long,
+    val type: String,                 // GYM | TENNIS | REST
+    val name: String,
+    val durationMin: Int
+)
+
+/** Упражнение плана. Принадлежит дню недели (dayId). */
+@Entity(tableName = "exercises")
+data class ExerciseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dayId: Long,
+    val name: String,
+    val muscleGroup: String,          // Грудь, Спина, Плечи, Руки, Ноги, Пресс
+    val equipment: String,            // BARBELL | DUMBBELL | CABLE | MACHINE | BODYWEIGHT
+    val setsTarget: Int,
+    val repsMin: Int,
+    val repsMax: Int,
+    val progressionStepKg: Double,    // двойная прогрессия: штанга +2,5 / гантели +2
+    val orderIndex: Int = 0,
+    val notes: String = ""
+)
+
+/**
+ * Альтернативное упражнение на ту же мышечную группу (2–3 у каждого упражнения).
+ * Выручает, когда тренажёр занят: во время тренировки переключаешься одним касанием,
+ * при этом сам план не меняется.
+ */
+@Entity(tableName = "exercise_alternatives")
+data class ExerciseAlternativeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val exerciseId: Long,
+    val name: String,
+    val equipment: String,
+    val progressionStepKg: Double
+)
+
+/** Завершённая (или идущая) тренировка. */
+@Entity(tableName = "workout_sessions")
+data class WorkoutSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dayId: Long,
+    val date: String,                  // LocalDate.toString(), например "2026-12-12"
+    val startedAt: Long,              // epoch millis
+    val finishedAt: Long? = null,
+    val durationMin: Int = 0,
+    val minHr: Int? = null,           // пульс за тренировку (с часов, Health Connect)
+    val avgHr: Int? = null,
+    val maxHr: Int? = null
+)
+
+/** Записанный подход. Хранит снимок имени упражнения (учитывает замену на альтернативу). */
+@Entity(tableName = "set_logs")
+data class SetLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: Long,
+    val exerciseName: String,
+    val setIndex: Int,
+    val reps: Int,
+    val weightKg: Double,
+    val timestamp: Long
+)
+
+@Entity(tableName = "body_weight")
+data class BodyWeightEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val date: String,
+    val weightKg: Double
+)
+
+@Dao
+interface ExerciseDao {
+    @Query("SELECT * FROM plan_days ORDER BY id")
+    suspend fun allDays(): List<PlanDayEntity>
+
+    @Query("SELECT * FROM plan_days WHERE id = :id")
+    suspend fun dayById(id: Long): PlanDayEntity?
+
+    @Insert
+    suspend fun insertDay(day: PlanDayEntity)
+
+    @Update
+    suspend fun updateDay(day: PlanDayEntity)
+
+    @Query("SELECT COUNT(*) FROM exercises")
+    suspend fun count(): Int
+
+    @Query("SELECT * FROM exercises WHERE dayId = :dayId ORDER BY orderIndex")
+    suspend fun exercisesForDay(dayId: Long): List<ExerciseEntity>
+
+    @Query("SELECT * FROM exercises WHERE id = :id")
+    suspend fun byId(id: Long): ExerciseEntity?
+
+    @Insert
+    suspend fun insertExercise(e: ExerciseEntity): Long
+
+    @Update
+    suspend fun updateExercise(e: ExerciseEntity)
+
+    @Delete
+    suspend fun deleteExercise(e: ExerciseEntity)
+
+    @Query("SELECT * FROM exercise_alternatives WHERE exerciseId = :exerciseId ORDER BY id")
+    suspend fun alternativesFor(exerciseId: Long): List<ExerciseAlternativeEntity>
+
+    @Query("SELECT * FROM exercise_alternatives WHERE id = :id")
+    suspend fun alternativeById(id: Long): ExerciseAlternativeEntity?
+
+    @Insert
+    suspend fun insertAlternative(a: ExerciseAlternativeEntity): Long
+
+    @Delete
+    suspend fun deleteAlternative(a: ExerciseAlternativeEntity)
+}
+
+@Dao
+interface SessionDao {
+    @Insert
+    suspend fun insertSession(s: WorkoutSessionEntity): Long
+
+    @Update
+    suspend fun updateSession(s: WorkoutSessionEntity)
+
+    @Query("SELECT * FROM workout_sessions WHERE id = :id")
+    suspend fun byId(id: Long): WorkoutSessionEntity?
+
+    @Query("SELECT * FROM workout_sessions WHERE finishedAt IS NULL ORDER BY startedAt DESC LIMIT 1")
+    suspend fun activeSession(): WorkoutSessionEntity?
+
+    @Query("SELECT * FROM workout_sessions WHERE finishedAt IS NOT NULL ORDER BY startedAt DESC")
+    fun finishedFlow(): Flow<List<WorkoutSessionEntity>>
+
+    @Insert
+    suspend fun insertSetLog(l: SetLogEntity): Long
+
+    @Query("SELECT * FROM set_logs WHERE sessionId = :sessionId ORDER BY timestamp")
+    suspend fun logsForSession(sessionId: Long): List<SetLogEntity>
+
+    @Query("SELECT * FROM set_logs WHERE exerciseName = :name ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun lastLogsForName(name: String, limit: Int): List<SetLogEntity>
+
+    @Query("SELECT * FROM set_logs ORDER BY timestamp")
+    fun allLogsFlow(): Flow<List<SetLogEntity>>
+}
+
+@Dao
+interface BodyWeightDao {
+    @Insert
+    suspend fun insert(w: BodyWeightEntity)
+
+    @Query("SELECT * FROM body_weight ORDER BY date")
+    fun allFlow(): Flow<List<BodyWeightEntity>>
+}
+
+@Database(
+    entities = [
+        PlanDayEntity::class,
+        ExerciseEntity::class,
+        ExerciseAlternativeEntity::class,
+        WorkoutSessionEntity::class,
+        SetLogEntity::class,
+        BodyWeightEntity::class
+    ],
+    version = 1,
+    exportSchema = false
+)
+abstract class FitPulseDatabase : RoomDatabase() {
+    abstract fun exerciseDao(): ExerciseDao
+    abstract fun sessionDao(): SessionDao
+    abstract fun bodyWeightDao(): BodyWeightDao
+
+    companion object {
+        @Volatile private var INSTANCE: FitPulseDatabase? = null
+
+        fun get(context: Context): FitPulseDatabase =
+            INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    FitPulseDatabase::class.java,
+                    "fitpulse.db"
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
+            }
+    }
+}
