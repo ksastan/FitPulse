@@ -4,14 +4,12 @@ import subprocess
 import time
 from xml.etree import ElementTree
 
-APP = "com.fitpulse.app"
-
 
 def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=30)
 
 
-def tap(label):
+def tap(package, label):
     nodes = []
     for _ in range(8):
         dump = adb("shell", "uiautomator", "dump", "/sdcard/fitpulse.xml")
@@ -21,7 +19,7 @@ def tap(label):
         xml = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/fitpulse.xml"))
         nodes = [node.attrib for node in xml.iter("node") if node.get("text")]
         for node in nodes:
-            if node["package"] == APP and node["text"] == label and node["enabled"] == "true":
+            if node["package"] == package and node["text"] == label and node["enabled"] == "true":
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", node["bounds"]))
                 adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
                 print("Tapped", label, flush=True)
@@ -32,8 +30,8 @@ def tap(label):
 
 def expect_health_screen():
     for _ in range(25):
-        focus = [line for line in adb("shell", "dumpsys", "window", "windows").splitlines()
-                 if "mCurrentFocus" in line]
+        focus = [line for line in adb("shell", "dumpsys", "window").splitlines()
+                 if "mCurrentFocus" in line or "mFocusedApp" in line]
         if any("healthconnect" in line.lower() for line in focus):
             print("Health Connect opened:", focus, flush=True)
             return
@@ -41,11 +39,14 @@ def expect_health_screen():
     raise AssertionError(f"Health Connect did not open: {focus}")
 
 
-adb("install", "app/build/outputs/apk/debug/app-debug.apk")
-adb("shell", "am", "start", "-W", "-n", APP + "/.MainActivity")
-tap("Часы")
-tap("Разрешить доступ")
-expect_health_screen()
-adb("shell", "input", "keyevent", "KEYCODE_BACK")
-tap("Настройки Health Connect")
-expect_health_screen()
+for variant, package in [("debug", "com.fitpulse.app"), ("preview", "com.fitpulse.app.preview")]:
+    print("Checking", package, flush=True)
+    adb("install", f"app/build/outputs/apk/{variant}/app-{variant}.apk")
+    adb("shell", "am", "start", "-W", "-n", package + "/com.fitpulse.app.MainActivity")
+    tap(package, "Часы")
+    tap(package, "Разрешить доступ")
+    expect_health_screen()
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap(package, "Настройки Health Connect")
+    expect_health_screen()
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")

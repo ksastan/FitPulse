@@ -18,6 +18,13 @@ android {
     }
 
     buildTypes {
+        // Disposable test install that cannot overwrite the user's main journal.
+        create("preview") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".preview"
+            matchingFallbacks += "debug"
+        }
+
         release {
             isMinifyEnabled = false
             proguardFiles(
