@@ -43,7 +43,7 @@ fun WatchScreen(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit) {
         item {
             Text(
                 "Часы и здоровье",
-                fontSize = 26.sp,
+                fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 18.dp)

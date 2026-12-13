@@ -1,4 +1,5 @@
 package com.fitpulse.app.ui
+import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,8 +58,8 @@ fun AiScreen(vm: AppViewModel) {
             .padding(16.dp)
     ) {
         Text(
-            "GLM-анализ",
-            fontSize = 26.sp,
+            "Анализ",
+            fontSize = 21.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
         )
@@ -69,6 +70,7 @@ fun AiScreen(vm: AppViewModel) {
             modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
         )
 
+        ManualCoach(vm)
         SectionCard("Подключение к GLM (z.ai)") {
             OutlinedTextField(
                 urlEdit, { urlEdit = it },
@@ -143,5 +145,55 @@ fun AiScreen(vm: AppViewModel) {
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun ManualCoach(vm: AppViewModel) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var advice by remember { mutableStateOf<com.fitpulse.app.ai.Advice?>(null) }
+    val active by vm.workout.collectAsState()
+
+    SectionCard("Спросить ИИ без ключа") {
+        Text("Запрос содержит план, подходы, пульс, вес, сон и активность, если они доступны. Вставь его в выбранный чат и верни сюда ответ.", fontSize = 13.sp)
+        Button(onClick = {
+            scope.launch {
+                val prompt = vm.manualPrompt()
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(prompt))
+                status = "Запрос скопирован"
+            }
+        }) { Text("Скопировать запрос") }
+        OutlinedTextField(input, {
+            input = it.take(48001)
+            advice = null
+            status = ""
+        }, label = { Text("Ответ ИИ · JSON") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
+        androidx.compose.material3.OutlinedButton(onClick = {
+            advice = runCatching { com.fitpulse.app.ai.Coach.parse(input) }.getOrNull()
+            status = if (advice == null) "Проверь JSON. Нужны analysis и correctedProgram (null или два дня с целями вида 3 × 8–12 и полем equipment)." else ""
+        }, enabled = input.isNotBlank()) { Text("Проверить ответ") }
+        if (status.isNotBlank()) Text(status, fontSize = 13.sp)
+        advice?.let { result ->
+            Text(result.analysis)
+            if (result.exercises.isNotEmpty()) {
+                result.exercises.groupBy { it.dayId }.forEach { (day, rows) ->
+                    Text(com.fitpulse.app.Fmt.dow(day), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    rows.forEach { e ->
+                        val pair = e.partnerId?.let { id -> " + " + rows.first { it.id == id }.name }.orEmpty()
+                        Text("${e.name}$pair · ${e.setsTarget}×${e.repsMin}–${e.repsMax} · ${e.restSec} с", fontSize = 14.sp)
+                        if (e.notes.isNotBlank()) Text(e.notes, fontSize = 12.sp)
+                    }
+                }
+                Text("Оба силовых дня будут заменены. Вернуть предыдущую программу можно в плане через «Изменить».", fontSize = 13.sp)
+                Button(enabled = active == null, onClick = {
+                    vm.replaceProgram(result.exercises)
+                    advice = null
+                    input = ""
+                }) { Text("Применить программу") }
+            }
+        }
     }
 }

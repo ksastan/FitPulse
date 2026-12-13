@@ -67,6 +67,16 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
+    val active by vm.workout.collectAsState()
+    var edit by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Заменить силовые дни?") },
+        text = { Text("Пн · Жим, турник, бабочка + нижний блок.\nПт · Тяга штанги, брусья, верхний блок.\nТекущую версию можно будет вернуть.") },
+        confirmButton = { TextButton(onClick = { vm.replaceProgram(); confirm = false }) { Text("Применить") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } }
+    )
     val plan by vm.plan.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -80,21 +90,33 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
     ) {
         item {
             Text(
-                "Недельный план",
-                fontSize = 26.sp,
+                "Программа",
+                fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Приоритет груди: Пн и Чт (интервал 72 часа) · каждая силовая ≤ 40 минут · отдых между подходами до пульса < 120",
+                "Пн и Пт · силовые до 40 мин   /   Вт · теннис 60 мин",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
             )
         }
+        item {
+            if (active == null) {
+                Row {
+                    OutlinedButton(onClick = { edit = !edit }) { Text(if (edit) "Готово" else "Изменить") }
+                    TextButton(onClick = { confirm = true }) { Text("Шаблон «Зал + теннис»") }
+                }
+                if (edit) TextButton(onClick = { vm.replaceProgram(restore = true) }) { Text("Вернуть предыдущую программу") }
+            } else TextButton(onClick = onStartWorkout) { Text("Продолжить тренировку") }
+        }
         items(plan, key = { it.day.id }) { item ->
             DayCard(
+                edit = edit && active == null,
+                active = active != null,
+                onPair = { scope.launch { vm.updateExerciseSuspend(it) } },
                 day = item.day,
                 exercises = item.exercises,
                 onEdit = { editExercise = it },
@@ -149,6 +171,7 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
 
 @Composable
 private fun DayCard(
+    edit: Boolean, active: Boolean, onPair: (ExerciseEntity) -> Unit,
     day: PlanDayEntity,
     exercises: List<ExerciseEntity>,
     onEdit: (ExerciseEntity) -> Unit,
@@ -166,6 +189,7 @@ private fun DayCard(
 
     Card(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.padding(16.dp)) {
@@ -203,23 +227,31 @@ private fun DayCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { onAlts(e) }) {
+                        if (edit) IconButton(onClick = { onAlts(e) }) {
                             Icon(Icons.Outlined.SwapHoriz, contentDescription = "Альтернативы", tint = MaterialTheme.colorScheme.secondary)
                         }
-                        IconButton(onClick = { onEdit(e) }) {
+                        if (edit) IconButton(onClick = { onEdit(e) }) {
                             Icon(Icons.Outlined.Edit, contentDescription = "Изменить", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick = { onDelete(e) }) {
+                        if (edit) IconButton(onClick = { onDelete(e) }) {
                             Icon(Icons.Outlined.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    val next = exercises.getOrNull(i + 1)
+                    if (e.partnerId != null) {
+                        Text("↳ Суперсет · ${exercises.find { it.id == e.partnerId }?.name.orEmpty()}",
+                            color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
+                        if (edit) TextButton(onClick = { onPair(e.copy(partnerId = null)) }) { Text("Разъединить") }
+                    } else if (edit && next != null && next.partnerId == null && exercises.none { it.partnerId == e.id }) {
+                        TextButton(onClick = { onPair(e.copy(partnerId = next.id)) }) { Text("Суперсет со следующим") }
+                    }
                 }
-                TextButton(onClick = onAdd) {
+                if (edit) TextButton(onClick = onAdd) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
                     Text("Добавить упражнение")
                 }
-                Button(
+                if (!active && exercises.isNotEmpty()) Button(
                     onClick = onStart,
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accent)
@@ -269,6 +301,9 @@ private fun ExerciseEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
+                if (base != null && muscle != base.muscleGroup) {
+                    Text("При смене группы список замен будет составлен заново.", fontSize = 12.sp)
+                }
                 Text("Мышечная группа", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp)) {
                     MUSCLE_GROUPS.forEach { m ->

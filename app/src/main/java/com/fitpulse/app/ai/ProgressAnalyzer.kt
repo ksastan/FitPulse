@@ -79,7 +79,7 @@ class ProgressAnalyzer(
         }
         sessions.firstOrNull()?.let { s ->
             if (s.durationMin > 40) {
-                appendLine("• Последняя тренировка длилась ${s.durationMin} мин — дольше лимита 40 минут, сократи отдых.")
+                appendLine("• Последняя тренировка длилась ${s.durationMin} мин — дольше лимита 40 минут, пересмотри число подходов.")
             }
             s.avgHr?.let { if (it > 150) appendLine("• Средний пульс тренировки $it — высоко. Отдыхай между подходами до пульса < 120.") }
         }
@@ -104,7 +104,7 @@ class ProgressAnalyzer(
 
     // ─────────── Промпт для GLM ───────────
 
-    private suspend fun buildPrompt(): String = buildString {
+    suspend fun buildPrompt(): String = buildString {
         appendLine("Я тренируюсь по приложению FitPulse. Проанализируй мои данные и скорректируй план.")
         appendLine()
         appendLine("ПЛАН (неделя):")
@@ -113,7 +113,7 @@ class ProgressAnalyzer(
             if (d.type == "GYM") {
                 exerciseDao.exercisesForDay(d.id).forEach { e ->
                     val alts = exerciseDao.alternativesFor(e.id).joinToString(", ") { it.name }
-                    appendLine("   • ${e.name} — ${e.setsTarget}×${e.repsMin}–${e.repsMax}, шаг прогрессии +${fmt(e.progressionStepKg)} кг (${e.equipment}); альтернативы: $alts")
+                    appendLine("   • ${e.name} — ${e.setsTarget}×${e.repsMin}–${e.repsMax}, шаг прогрессии +${fmt(e.progressionStepKg)} кг (${e.equipment}), суперсет с ${e.partnerId?.let { exerciseDao.byId(it)?.name } ?: "—"}; альтернативы: $alts")
                 }
             }
         }
@@ -124,7 +124,7 @@ class ProgressAnalyzer(
             val hr = s.avgHr?.let { ", пульс ${s.minHr}/${it}/${s.maxHr} (мин/ср/макс)" } ?: ""
             appendLine("ТРЕНИРОВКА ${s.date}, длительность ${s.durationMin} мин$hr")
             sessionDao.logsForSession(s.id).forEach { l ->
-                appendLine("   ${l.exerciseName}: ${fmt(l.weightKg)} кг × ${l.reps} (подход ${l.setIndex})")
+                appendLine("   ${l.exerciseName}: ${fmt(l.weightKg)} кг × ${l.reps} (подход ${l.setIndex}, пульс ср/макс ${l.avgHr ?: "—"}/${l.maxHr ?: "—"}, пауза до подхода ${l.restBeforeSec ?: "—"} с)")
             }
         }
         appendLine()
@@ -150,7 +150,7 @@ class ProgressAnalyzer(
             "ЗАДАЧА: 1) оцени восстановление и нагрузку; " +
                     "2) по двойной прогрессии назови точный вес для каждого упражнения на следующую тренировку " +
                     "(штанга +2,5 кг, гантели +2 кг — только если все подходы достигли верха повторений); " +
-                    "3) предложи изменения плана с учётом приоритета груди (2 силовые в неделю, интервал 48–72 часа, каждая ≤ 40 минут) " +
+                    "3) предложи изменения плана с учётом приоритета груди (2 силовые в неделю, понедельник и пятница, четверг свободен, каждая ≤ 40 минут) " +
                     "и тенниса во вторник; 4) дай рекомендации по отдыху (между подходами — до пульса < 120) и сну. " +
                     "Отвечай по-русски, конкретно, без общих слов."
         )
@@ -158,12 +158,11 @@ class ProgressAnalyzer(
 
     // ─────────── Вспомогательные ───────────
 
-    /** Подходы последней тренировки для упражнения (в пределах 6 часов от самого свежего лога). */
+    /** Подходы последней тренировки для упражнения. */
     private suspend fun lastSessionLogs(name: String): List<com.fitpulse.app.data.SetLogEntity> {
         val recent = sessionDao.lastLogsForName(name, 24)
         if (recent.isEmpty()) return emptyList()
-        val newest = recent.maxOf { it.timestamp }
-        return recent.filter { it.timestamp >= newest - 6 * 3_600_000L }.sortedBy { it.timestamp }
+        return recent.filter { it.sessionId == recent.first().sessionId }.sortedBy { it.timestamp }
     }
 
     private fun dayName(iso: Long): String = when (iso.toInt()) {

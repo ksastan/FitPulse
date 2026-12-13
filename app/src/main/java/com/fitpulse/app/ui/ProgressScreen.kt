@@ -39,7 +39,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 @Composable
-fun ProgressScreen(vm: AppViewModel) {
+fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
     val sessions by vm.sessions.collectAsState()
     val allLogs by vm.allLogs.collectAsState()
     val bodyWeight by vm.bodyWeight.collectAsState()
@@ -58,9 +58,11 @@ fun ProgressScreen(vm: AppViewModel) {
     }
 
     // e1RM (формула Эпли) по выбранному упражнению
-    val names = allLogs.map { it.exerciseName }.distinct()
+    val ids = finished.map { it.id }.toSet()
+    val completed = allLogs.filter { it.sessionId in ids }
+    val names = completed.map { it.exerciseName }.distinct()
     val e1rm = selected?.let { n ->
-        allLogs.filter { it.exerciseName == n }
+        completed.filter { it.exerciseName == n }
             .groupBy { it.sessionId }
             .mapNotNull { (_, logs) ->
                 val best = logs.maxByOrNull { it.weightKg * (1.0 + it.reps / 30.0) }
@@ -81,21 +83,21 @@ fun ProgressScreen(vm: AppViewModel) {
     ) {
         item {
             Text(
-                "Прогресс",
-                fontSize = 26.sp,
+                if (history) "История" else "Прогресс",
+                fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Объём тренировок, расчётный максимум (e1RM) и вес тела",
+                if (history) "Подходы, интервалы отдыха и пульс" else "Объём, расчётный максимум, вес тела и пульс",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
             )
         }
 
-        item {
+        if (!history) item {
             SectionCard("Вес тела") {
                 if (weightPoints.size >= 2) {
                     LineChart(weightPoints)
@@ -125,7 +127,7 @@ fun ProgressScreen(vm: AppViewModel) {
             }
         }
 
-        item {
+        if (!history) item {
             SectionCard("Объём тренировок, кг (вес × повторения)") {
                 if (volume.isEmpty()) {
                     Text(
@@ -139,7 +141,7 @@ fun ProgressScreen(vm: AppViewModel) {
             }
         }
 
-        item {
+        if (!history) item {
             SectionCard("Прогресс по упражнению (e1RM, кг)") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -161,7 +163,31 @@ fun ProgressScreen(vm: AppViewModel) {
             }
         }
 
-        item {
+        if (!history) item {
+            val name = selected ?: completed.lastOrNull()?.exerciseName
+            val message by vm.syncMessage.collectAsState()
+            SectionCard("Пульс в упражнении") {
+                TextButton(onClick = { pickExercise = true }) { Text(name ?: "Выбрать упражнение") }
+                val logs = completed.filter { it.exerciseName == name && it.avgHr != null }
+                val points = finished.takeLast(12).mapNotNull { session ->
+                    val group = logs.filter { it.sessionId == session.id }
+                    if (group.isEmpty()) null else {
+                        val mean = group.sumOf { it.avgHr!! * (it.samples ?: 1) }.toFloat() /
+                            group.sumOf { it.samples ?: 1 }
+                        Fmt.dateShort(LocalDate.parse(session.date)) to mean
+                    }
+                }
+                if (points.size > 1) LineChart(points, lineColor = MaterialTheme.colorScheme.tertiary)
+                if (points.isNotEmpty()) {
+                    val peak = logs.filter { it.sessionId == logs.last().sessionId }.maxOf { it.maxHr!! }
+                    Text("Последний замер · в среднем ${points.last().second.toInt()} · пик $peak уд/мин")
+                }
+                Text("Только во время подходов. Прочерк означает, что измерений нет. После синхронизации Samsung Health можно обновить последние 12 тренировок.", fontSize = 12.sp)
+                TextButton(onClick = vm::refreshPulse) { Text("Обновить пульс с часов") }
+                if (message.isNotEmpty()) Text(message, fontSize = 12.sp)
+            }
+        }
+        if (history) item {
             SectionCard("История тренировок") {
                 if (finished.isEmpty()) {
                     Text(
@@ -170,12 +196,13 @@ fun ProgressScreen(vm: AppViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                finished.asReversed().take(8).forEach { s ->
+                finished.asReversed().forEach { s ->
+                    var expanded by remember(s.id) { mutableStateOf(false) }
                     val vol = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toInt()
                     val hr = s.avgHr?.let { " · пульс ${s.minHr}/${it}/${s.maxHr}" } ?: ""
                     Column(Modifier.padding(vertical = 6.dp)) {
                         Text(
-                            "${Fmt.dateShort(LocalDate.parse(s.date))} · ${dayNames[s.dayId] ?: "Тренировка"}",
+                            "${Fmt.dateShort(LocalDate.parse(s.date))} · ${if (s.dayId == 4L) "Силовая · Б" else dayNames[s.dayId] ?: "Тренировка"}",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -184,6 +211,15 @@ fun ProgressScreen(vm: AppViewModel) {
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        TextButton(onClick = { expanded = !expanded }) {
+                            Text(if (expanded) "Свернуть" else "Подходы и пульс")
+                        }
+                        if (expanded) completed.filter { it.sessionId == s.id }.forEach { log ->
+                            Text("${log.exerciseName} · ${Fmt.kg(log.weightKg)} кг × ${log.reps}", fontSize = 14.sp)
+                            val pause = log.restBeforeSec?.let { Fmt.min(it) } ?: "—"
+                            Text("Пауза до · $pause   Ср/пик · ${log.avgHr ?: "—"}/${log.maxHr ?: "—"}",
+                                color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
+                        }
                     }
                 }
             }

@@ -35,7 +35,9 @@ data class ExerciseEntity(
     val repsMax: Int,
     val progressionStepKg: Double,    // двойная прогрессия: штанга +2,5 / гантели +2
     val orderIndex: Int = 0,
-    val notes: String = ""
+    val notes: String = "",
+    val partnerId: Long? = null,
+    val restSec: Int? = null
 )
 
 /**
@@ -75,7 +77,13 @@ data class SetLogEntity(
     val setIndex: Int,
     val reps: Int,
     val weightKg: Double,
-    val timestamp: Long
+    val timestamp: Long,
+    val exerciseId: Long? = null,
+    val beganAt: Long? = null,
+    val restBeforeSec: Int? = null,
+    val avgHr: Int? = null,
+    val maxHr: Int? = null,
+    val samples: Int? = null
 )
 
 @Entity(tableName = "body_weight")
@@ -85,8 +93,20 @@ data class BodyWeightEntity(
     val weightKg: Double
 )
 
+@Entity(tableName = "previous_plan")
+data class PreviousPlan(@PrimaryKey val id: Int = 1, val payload: String)
+
 @Dao
 interface ExerciseDao {
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun backup(plan: PreviousPlan)
+
+    @Query("SELECT * FROM previous_plan WHERE id=1")
+    suspend fun backup(): PreviousPlan?
+
+    @Query("DELETE FROM exercise_alternatives WHERE exerciseId = :id")
+    suspend fun clearAlternatives(id: Long)
+
     @Query("SELECT * FROM plan_days ORDER BY id")
     suspend fun allDays(): List<PlanDayEntity>
 
@@ -150,6 +170,9 @@ interface SessionDao {
     @Insert
     suspend fun insertSetLog(l: SetLogEntity): Long
 
+    @Update
+    suspend fun updateLogs(logs: List<SetLogEntity>)
+
     @Query("SELECT * FROM set_logs WHERE sessionId = :sessionId ORDER BY timestamp")
     suspend fun logsForSession(sessionId: Long): List<SetLogEntity>
 
@@ -171,6 +194,7 @@ interface BodyWeightDao {
 
 @Database(
     entities = [
+        PreviousPlan::class,
         PlanDayEntity::class,
         ExerciseEntity::class,
         ExerciseAlternativeEntity::class,
@@ -178,7 +202,7 @@ interface BodyWeightDao {
         SetLogEntity::class,
         BodyWeightEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class FitPulseDatabase : RoomDatabase() {
@@ -196,7 +220,20 @@ abstract class FitPulseDatabase : RoomDatabase() {
                     FitPulseDatabase::class.java,
                     "fitpulse.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(object : androidx.room.migration.Migration(1, 2) {
+                        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            db.execSQL("UPDATE plan_days SET type='GYM', name=(SELECT name FROM plan_days WHERE id=4), durationMin=40 WHERE id=5")
+                            db.execSQL("UPDATE plan_days SET type='REST', name='Отдых', durationMin=0 WHERE id=4")
+                            db.execSQL("UPDATE exercises SET dayId=5 WHERE dayId=4")
+                            db.execSQL("UPDATE workout_sessions SET dayId=5 WHERE dayId=4 AND finishedAt IS NULL")
+                            db.execSQL("ALTER TABLE exercises ADD COLUMN partnerId INTEGER")
+                            db.execSQL("ALTER TABLE exercises ADD COLUMN restSec INTEGER")
+                            db.execSQL("CREATE TABLE previous_plan (id INTEGER NOT NULL PRIMARY KEY, payload TEXT NOT NULL)")
+                            for (column in listOf("exerciseId", "beganAt", "restBeforeSec", "avgHr", "maxHr", "samples")) {
+                                db.execSQL("ALTER TABLE set_logs ADD COLUMN $column INTEGER")
+                            }
+                        }
+                    })
                     .build()
                     .also { INSTANCE = it }
             }

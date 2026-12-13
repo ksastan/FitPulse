@@ -68,7 +68,7 @@ private fun StartView(vm: AppViewModel) {
         item {
             Text(
                 "Тренировка",
-                fontSize = 26.sp,
+                fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 18.dp)
@@ -85,6 +85,7 @@ private fun StartView(vm: AppViewModel) {
             item {
                 Card(
                     Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(Modifier.padding(16.dp)) {
@@ -103,6 +104,7 @@ private fun StartView(vm: AppViewModel) {
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                                 Button(
+                                    enabled = today.exercises.isNotEmpty(),
                                     onClick = { vm.startWorkout(today.day.id) },
                                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
                                 ) { Text("Начать тренировку") }
@@ -127,6 +129,7 @@ private fun StartView(vm: AppViewModel) {
         items(plan.filter { it.day.type == "GYM" && it.day.id != todayId }, key = { it.day.id }) { d ->
             Card(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Row(
@@ -141,7 +144,7 @@ private fun StartView(vm: AppViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(onClick = { vm.startWorkout(d.day.id) }) { Text("Начать") }
+                    TextButton(enabled = d.exercises.isNotEmpty(), onClick = { vm.startWorkout(d.day.id) }) { Text("Начать") }
                 }
             }
         }
@@ -163,7 +166,7 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
     LaunchedEffect(Unit) {
         while (true) {
             now = System.currentTimeMillis()
-            delay(10_000)
+            delay(1000)
         }
     }
 
@@ -194,18 +197,34 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
             }
         }
 
+        w.beganAt?.let {
+            Text("Подход · ${Fmt.min(((now - it).coerceAtLeast(0) / 1000).toInt())}",
+                modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.tertiary)
+        }
+        val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
+        LaunchedEffect(w.nextIndex) {
+            w.nextIndex?.let { scroll.animateScrollToItem(it) }
+        }
+        w.nextIndex?.let {
+            Text("Суперсет → ${w.exercises[it].name}", color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.padding(horizontal = 16.dp))
+        }
         LazyColumn(
             Modifier.weight(1f).padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(bottom = 8.dp)
+            state = scroll, contentPadding = PaddingValues(bottom = 8.dp)
         ) {
             itemsIndexed(w.exercises) { i, ex ->
-                ExerciseCard(vm, ex, i)
+                w.exercises.find { it.original.id == ex.original.partnerId || it.original.partnerId == ex.original.id }?.let {
+                    Text("Суперсет · ${it.name}", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
+                }
+                ExerciseCard(vm, ex, i, w)
             }
         }
 
         if (w.resting) {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    w.targetSec?.let { Text("План отдыха · ${Fmt.min(it)}") }
                     val hrTxt = w.currentHr?.toString() ?: "—"
                     val ready = w.currentHr != null && w.currentHr < w.restHrTarget
                     Text(
@@ -221,6 +240,7 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
         }
 
         Button(
+            enabled = w.activeIndex == null && !w.saving,
             onClick = { confirmFinish = true },
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -246,17 +266,18 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
 }
 
 @Composable
-private fun ExerciseCard(vm: AppViewModel, ex: AppViewModel.ActiveExercise, index: Int) {
-    var weight by remember(ex.name) {
+private fun ExerciseCard(vm: AppViewModel, ex: AppViewModel.ActiveExercise, index: Int, w: AppViewModel.WorkoutState) {
+    var weight by androidx.compose.runtime.saveable.rememberSaveable(w.sessionId, ex.name) {
         mutableStateOf(if (ex.suggestedWeightKg > 0) Fmt.kg(ex.suggestedWeightKg) else "")
     }
-    var reps by remember(ex.name) {
+    var reps by androidx.compose.runtime.saveable.rememberSaveable(w.sessionId, ex.name) {
         mutableStateOf((ex.logs.lastOrNull()?.reps ?: ex.repsMax).toString())
     }
     var showSwap by remember { mutableStateOf(false) }
 
     Card(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -286,7 +307,7 @@ private fun ExerciseCard(vm: AppViewModel, ex: AppViewModel.ActiveExercise, inde
                         Text(ex.suggestionNote, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
                     }
                 }
-                TextButton(onClick = { showSwap = true }) {
+                TextButton(enabled = w.activeIndex == null && !w.saving, onClick = { showSwap = true }) {
                     Icon(
                         Icons.Outlined.SwapHoriz,
                         contentDescription = "Заменить",
@@ -297,9 +318,10 @@ private fun ExerciseCard(vm: AppViewModel, ex: AppViewModel.ActiveExercise, inde
                 }
             }
 
+            if (ex.original.notes.isNotBlank()) Text(ex.original.notes, fontSize = 12.sp)
             ex.logs.forEach { l ->
                 Text(
-                    "${l.setIndex}. ${if (l.weightKg > 0) Fmt.kg(l.weightKg) + " кг" else ""} × ${l.reps}",
+                    "${l.setIndex}. ${l.exerciseName} · ${if (l.weightKg > 0) Fmt.kg(l.weightKg) + " кг" else ""} × ${l.reps}",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(vertical = 1.dp)
@@ -309,7 +331,7 @@ private fun ExerciseCard(vm: AppViewModel, ex: AppViewModel.ActiveExercise, inde
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     weight, { weight = it },
-                    label = { Text("Вес, кг") },
+                    label = { Text(if (ex.equipment == "BODYWEIGHT") "Доп. кг (0)" else "Вес, кг") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f)
@@ -324,15 +346,21 @@ private fun ExerciseCard(vm: AppViewModel, ex: AppViewModel.ActiveExercise, inde
                 )
             }
 
-            val repsOk = (reps.toIntOrNull() ?: 0) > 0
-            Button(
-                onClick = {
-                    val r = reps.toIntOrNull() ?: 0
-                    if (r > 0) vm.logSet(index, r, Fmt.parseKg(weight) ?: 0.0)
-                },
-                enabled = repsOk,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) { Text("Записать подход ${ex.logs.size + 1}") }
+            val kg = if (weight.isBlank()) 0.0 else Fmt.parseKg(weight)
+            val count = reps.toIntOrNull()
+            if (w.activeIndex == index) {
+                Button(
+                    onClick = { vm.logSet(index, count ?: 0, kg ?: 0.0) },
+                    enabled = !w.saving && count != null && count > 0 && kg != null && kg.isFinite() && kg >= 0,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text("Завершить и записать подход") }
+                TextButton(onClick = vm::cancelSet) { Text("Отменить подход") }
+            } else {
+                Button(onClick = { vm.beginSet(index) }, enabled = w.activeIndex == null && !w.saving,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text("Начать подход ${ex.logs.size + 1} из ${ex.setsTarget}")
+                }
+            }
 
             vm.progressionHint(ex)?.let {
                 Text(

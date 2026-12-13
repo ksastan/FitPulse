@@ -1,6 +1,12 @@
 package com.fitpulse.app.vm
 
 import android.app.Application
+import androidx.room.withTransaction
+import com.fitpulse.app.data.Training
+import com.fitpulse.app.data.ProgramStore
+import com.fitpulse.app.data.nextInPair
+import com.fitpulse.app.data.withPulse
+import com.fitpulse.app.ai.Coach
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitpulse.app.Fmt
@@ -46,12 +52,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _plan = MutableStateFlow<List<PlanItem>>(emptyList())
     val plan: StateFlow<List<PlanItem>> = _plan.asStateFlow()
 
+    suspend fun manualPrompt() = analyzer.buildPrompt() + Coach.format
+
+    fun replaceProgram(rows: List<ExerciseEntity>? = null, restore: Boolean = false) {
+        viewModelScope.launch {
+            val ok = ProgramStore(db).replace(rows, restore)
+            refreshPlanSuspend()
+            val message = if (ok) "Программа обновлена" else "Заверши тренировку или проверь наличие предыдущей версии"
+            android.widget.Toast.makeText(getApplication(), message, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun refreshPlan() {
         viewModelScope.launch { refreshPlanSuspend() }
     }
 
     private suspend fun refreshPlanSuspend() {
-        SeedData.seedIfEmpty(exerciseDao)
+        db.withTransaction { SeedData.seedIfEmpty(exerciseDao) }
         _plan.value = exerciseDao.allDays().map { PlanItem(it, exerciseDao.exercisesForDay(it.id)) }
     }
 
@@ -59,18 +76,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         exerciseDao.alternativesFor(exerciseId)
 
     suspend fun addExerciseSuspend(e: ExerciseEntity) {
-        val order = exerciseDao.exercisesForDay(e.dayId).size
-        exerciseDao.insertExercise(e.copy(orderIndex = order))
+        db.withTransaction {
+            val order = (exerciseDao.exercisesForDay(e.dayId).maxOfOrNull { it.orderIndex } ?: -1) + 1
+            val id = exerciseDao.insertExercise(e.copy(orderIndex = order))
+            Training.alternatives(e.copy(id = id)).forEach { exerciseDao.insertAlternative(it) }
+        }
         refreshPlanSuspend()
     }
 
     suspend fun updateExerciseSuspend(e: ExerciseEntity) {
-        exerciseDao.updateExercise(e)
+        db.withTransaction {
+            if (exerciseDao.byId(e.id)?.muscleGroup != e.muscleGroup) {
+                exerciseDao.clearAlternatives(e.id)
+                Training.alternatives(e).forEach { exerciseDao.insertAlternative(it) }
+            }
+            exerciseDao.updateExercise(e)
+        }
         refreshPlanSuspend()
     }
 
     suspend fun deleteExerciseSuspend(e: ExerciseEntity) {
-        exerciseDao.deleteExercise(e)
+        db.withTransaction {
+            exerciseDao.exercisesForDay(e.dayId).filter { it.partnerId == e.id }.forEach {
+                exerciseDao.updateExercise(it.copy(partnerId = null))
+            }
+            exerciseDao.clearAlternatives(e.id)
+            exerciseDao.deleteExercise(e)
+        }
         refreshPlanSuspend()
     }
 
@@ -120,7 +152,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val currentHr: Int? = null,
         val resting: Boolean = false,
         val restSecondsElapsed: Int = 0,
-        val restHrTarget: Int = 120
+        val restHrTarget: Int = 120,
+        val activeIndex: Int? = null,
+        val beganAt: Long? = null,
+        val restStarted: Long? = null,
+        val nextIndex: Int? = null,
+        val targetSec: Int? = null,
+        val saving: Boolean = false
     )
 
     private val _workout = MutableStateFlow<WorkoutState?>(null)
@@ -139,16 +177,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startWorkout(dayId: Long) {
         viewModelScope.launch {
-            val active = sessionDao.activeSession()
-            if (active != null) {
-                _workout.value = buildWorkout(active)
-                return@launch
-            }
-            exerciseDao.dayById(dayId) ?: return@launch
-            val id = sessionDao.insertSession(
-                WorkoutSessionEntity(dayId = dayId, date = LocalDate.now().toString(), startedAt = System.currentTimeMillis())
-            )
-            _workout.value = sessionDao.byId(id)?.let { buildWorkout(it) }
+            val session = db.withTransaction {
+                sessionDao.activeSession()?.let { return@withTransaction it }
+                if (exerciseDao.exercisesForDay(dayId).isEmpty()) return@withTransaction null
+                val id = sessionDao.insertSession(WorkoutSessionEntity(dayId = dayId,
+                    date = LocalDate.now().toString(), startedAt = System.currentTimeMillis()))
+                sessionDao.byId(id)
+            } ?: return@launch
+            if (_workout.value == null) _workout.value = buildWorkout(session)
         }
     }
 
@@ -157,7 +193,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val logs = sessionDao.logsForSession(session.id)
 
         val exercises = exerciseDao.exercisesForDay(session.dayId).map { e ->
-            val exLogs = logs.filter { it.exerciseName == e.name }.sortedBy { it.timestamp }
+            val exLogs = logs.filter { it.exerciseId == e.id || (it.exerciseId == null && it.exerciseName == e.name) }.sortedBy { it.timestamp }
             val last = lastSessionLogs(e.name)
             val progressed = last.size >= e.setsTarget &&
                     last.takeLast(e.setsTarget).all { it.weightKg == last.last().weightKg && it.reps >= e.repsMax }
@@ -180,17 +216,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         // Подходы, записанные под альтернативами (если приложение перезапустили во время тренировки)
         val covered = exercises.flatMap { ex -> listOf(ex.original.name) + ex.logs.map { it.exerciseName } }.toSet()
-        val extras = logs.filter { it.exerciseName !in covered }
+        val extras = logs.filter { it.exerciseId == null && it.exerciseName !in covered }
             .groupBy { l -> exercises.indexOfFirst { ex -> ex.alternatives.any { a -> a.name == l.exerciseName } } }
 
         val finalExercises = exercises.mapIndexed { i, ex ->
-            val extra = extras[i] ?: return@mapIndexed ex
+            val extra = extras[i].orEmpty()
             val merged = (ex.logs + extra).sortedBy { it.timestamp }
             val latestName = merged.lastOrNull()?.exerciseName
-            if (extra.isNotEmpty() && latestName != null && latestName != ex.original.name) {
+            if (latestName != null && latestName != ex.original.name) {
                 val alt = ex.alternatives.firstOrNull { it.name == latestName }
                 ex.copy(
                     name = latestName,
+                    suggestedWeightKg = merged.last().weightKg,
                     equipment = alt?.equipment ?: ex.equipment,
                     stepKg = alt?.progressionStepKg ?: ex.stepKg,
                     logs = merged
@@ -207,29 +244,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun lastSessionLogs(name: String): List<SetLogEntity> {
         val recent = sessionDao.lastLogsForName(name, 24)
         if (recent.isEmpty()) return emptyList()
-        val newest = recent.maxOf { it.timestamp }
-        return recent.filter { it.timestamp >= newest - 6 * 3_600_000L }.sortedBy { it.timestamp }
+        return recent.filter { it.sessionId == recent.first().sessionId }.sortedBy { it.timestamp }
+    }
+
+    fun beginSet(index: Int) {
+        val w = _workout.value ?: return
+        if (!w.saving && w.activeIndex == null) {
+            _workout.value = w.copy(activeIndex = index, beganAt = System.currentTimeMillis(),
+                resting = false, nextIndex = null, currentHr = null)
+        }
+    }
+
+    fun cancelSet() {
+        val w = _workout.value ?: return
+        if (!w.saving) _workout.value = w.copy(activeIndex = null, beganAt = null)
     }
 
     fun logSet(exIndex: Int, reps: Int, weightKg: Double) {
         val w = _workout.value ?: return
         val ex = w.exercises.getOrNull(exIndex) ?: return
+        val start = w.beganAt ?: return
+        if (w.saving || w.activeIndex != exIndex) return
+        val end = System.currentTimeMillis()
+        val previous = w.exercises.flatMap { it.logs }.maxOfOrNull { it.timestamp }
+        val log = SetLogEntity(sessionId = w.sessionId, exerciseName = ex.name,
+            setIndex = ex.logs.size + 1, reps = reps, weightKg = weightKg, timestamp = end,
+            exerciseId = ex.original.id, beganAt = start,
+            restBeforeSec = previous?.let { ((start - it).coerceAtLeast(0) / 1000).toInt() })
+        _workout.value = w.copy(saving = true)
         viewModelScope.launch {
-            val log = SetLogEntity(
-                sessionId = w.sessionId,
-                exerciseName = ex.name,
-                setIndex = ex.logs.size + 1,
-                reps = reps,
-                weightKg = weightKg,
-                timestamp = System.currentTimeMillis()
-            )
             val id = sessionDao.insertSetLog(log)
             val updated = ex.copy(logs = ex.logs + log.copy(id = id))
+            val partner = w.exercises.indexOfFirst { it.original.id == ex.original.partnerId }
+            val next = partner.takeIf { it >= 0 && nextInPair(updated.logs.size,
+                w.exercises[it].logs.size, w.exercises[it].setsTarget) }
             _workout.value = w.copy(
                 exercises = w.exercises.toMutableList().also { it[exIndex] = updated },
-                resting = true,
-                restSecondsElapsed = 0
-            )
+                resting = next == null, nextIndex = next, restStarted = end, targetSec = ex.original.restSec,
+                activeIndex = null, beganAt = null, restSecondsElapsed = 0, currentHr = null)
         }
     }
 
@@ -253,12 +305,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     name = alt.name,
                     equipment = alt.equipment,
                     stepKg = alt.progressionStepKg,
-                    suggestedWeightKg = last.lastOrNull()?.weightKg ?: ex.suggestedWeightKg
+                    suggestedWeightKg = last.lastOrNull()?.weightKg ?: 0.0
                 )
             }
-            _workout.value = w.copy(
-                exercises = w.exercises.toMutableList().also { it[exIndex] = updated }
-            )
+            val live = _workout.value ?: return@launch
+            if (live.sessionId != w.sessionId || live.activeIndex != null || live.saving) return@launch
+            _workout.value = live.copy(exercises = live.exercises.toMutableList().also {
+                it[exIndex] = updated.copy(suggestionNote = "")
+            })
         }
     }
 
@@ -267,7 +321,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (ex.logs.size < ex.setsTarget) return null
         val lastSets = ex.logs.takeLast(ex.setsTarget)
         val w0 = lastSets.first().weightKg
-        if (lastSets.any { it.weightKg != w0 }) return null
+        if (lastSets.any { it.weightKg != w0 || it.exerciseName != ex.name }) return null
         return if (lastSets.all { it.reps >= ex.repsMax })
             "Все ${ex.setsTarget} подхода по ${ex.repsMax}+ повторений с ${Fmt.kg(w0)} кг — в следующий раз ${Fmt.kg(w0 + ex.stepKg)} кг"
         else null
@@ -279,46 +333,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun finishWorkout() {
         val w = _workout.value ?: return
+        if (w.activeIndex != null || w.saving) return
+        _workout.value = w.copy(saving = true)
         viewModelScope.launch {
             val end = System.currentTimeMillis()
-            val stats = if (health.isAvailable()) {
-                runCatching { health.hrStats(Instant.ofEpochMilli(w.startedAt), Instant.ofEpochMilli(end)) }.getOrNull()
-            } else null
-            val s = sessionDao.byId(w.sessionId)
-            if (s != null) {
-                sessionDao.updateSession(
-                    s.copy(
-                        finishedAt = end,
-                        durationMin = ((end - w.startedAt) / 60_000).toInt(),
-                        minHr = stats?.min,
-                        avgHr = stats?.avg,
-                        maxHr = stats?.max
-                    )
-                )
-            }
+            val session = sessionDao.byId(w.sessionId) ?: return@launch
+            val done = session.copy(finishedAt = end, durationMin = ((end - w.startedAt) / 60000).toInt())
+            sessionDao.updateSession(done)
             _workout.value = null
+            syncPulse(done)
         }
     }
 
-    /** Тикер: секунды отдыха + опрос пульса каждые ~15 секунд, пока идёт тренировка. */
+    private suspend fun syncPulse(session: WorkoutSessionEntity): Boolean {
+        val end = session.finishedAt ?: return false
+        if (!health.isAvailable()) return false
+        val points = health.hrSamples(Instant.ofEpochMilli(session.startedAt), Instant.ofEpochMilli(end))
+        if (points.isEmpty()) return false
+        val bpm = points.map { it.second }
+        db.withTransaction {
+            val logs = sessionDao.logsForSession(session.id)
+            sessionDao.updateLogs(logs.map { it.withPulse(points) })
+            sessionDao.updateSession(session.copy(minHr = bpm.min(), avgHr = bpm.average().toInt(), maxHr = bpm.max()))
+        }
+        return true
+    }
+
+    val syncMessage = MutableStateFlow("")
+    fun refreshPulse() {
+        if (syncMessage.value == "Синхронизация…") return
+        syncMessage.value = "Синхронизация…"
+        viewModelScope.launch {
+            val count = sessions.value.take(12).count { syncPulse(it) }
+            syncMessage.value = if (count > 0) "Получен пульс для тренировок: $count"
+                else "Нет измерений. Проверь синхронизацию Samsung Health и доступ к пульсу."
+        }
+    }
+
     private fun startTicker() {
         viewModelScope.launch {
             var tick = 0
             while (true) {
-                delay(1_000)
+                delay(1000)
                 val w = _workout.value ?: continue
-                var nw = w
-                if (w.resting) nw = nw.copy(restSecondsElapsed = w.restSecondsElapsed + 1)
-                tick++
-                if (tick % 15 == 0 && health.isAvailable()) {
-                    val hr = runCatching { health.currentHeartRate() }.getOrNull()
-                    nw = nw.copy(currentHr = hr)
-                    // Пульс опустился ниже 120 — отдых завершён, можно следующий подход
-                    if (nw.resting && hr != null && hr < nw.restHrTarget) {
-                        nw = nw.copy(resting = false)
-                    }
+                if (w.resting && w.restStarted != null) {
+                    _workout.value = w.copy(restSecondsElapsed =
+                        ((System.currentTimeMillis() - w.restStarted) / 1000).toInt().coerceAtLeast(0))
                 }
-                _workout.value = nw
+                if (++tick % 15 != 0 || !health.isAvailable()) continue
+                val now = Instant.now()
+                val sample = health.hrSamples(now.minusSeconds(120), now).maxByOrNull { it.first }
+                val live = _workout.value ?: continue
+                if (live.sessionId != w.sessionId) continue
+                val hr = sample?.takeIf {
+                    it.first.toEpochMilli() >= (live.beganAt ?: live.restStarted ?: live.startedAt)
+                }?.second
+                _workout.value = live.copy(currentHr = hr,
+                    resting = live.resting && (hr == null || hr >= live.restHrTarget))
             }
         }
     }

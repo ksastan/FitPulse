@@ -64,10 +64,22 @@ class HealthConnectManager(private val context: Context) {
         return HrStats(bpm.min(), bpm.average().toInt(), bpm.max())
     }
 
-    private suspend fun hrSamples(start: Instant, end: Instant): List<Pair<Instant, Int>> = try {
-        c().readRecords(
-            ReadRecordsRequest(HeartRateRecord::class, timeRangeFilter = TimeRangeFilter.between(start, end))
-        ).records.flatMap { r -> r.samples.map { it.time to it.beatsPerMinute.toInt() } }
+    suspend fun hrSamples(start: Instant, end: Instant): List<Pair<Instant, Int>> = try {
+        val result = mutableListOf<Pair<Instant, Int>>()
+        var token: String? = null
+        do {
+            val page = c().readRecords(
+                ReadRecordsRequest(HeartRateRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(start, end), pageToken = token)
+            )
+            for (record in page.records) for (sample in record.samples) {
+                if (sample.time >= start && sample.time < end && sample.beatsPerMinute > 0) {
+                    result.add(sample.time to sample.beatsPerMinute.toInt())
+                }
+            }
+            token = page.pageToken
+        } while (token != null)
+        result.distinctBy { it.first }
     } catch (e: Exception) {
         emptyList()
     }

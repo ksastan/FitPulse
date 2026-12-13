@@ -4,7 +4,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -65,8 +73,8 @@ private val tabs = listOf(
     Tab("plan", "План", Icons.Outlined.CalendarMonth),
     Tab("workout", "Тренировка", Icons.Outlined.FitnessCenter),
     Tab("progress", "Прогресс", Icons.Outlined.Insights),
-    Tab("watch", "Часы", Icons.Outlined.Watch),
-    Tab("ai", "ИИ", Icons.Outlined.AutoAwesome)
+    Tab("history", "История", Icons.Outlined.History),
+    Tab("ai", "Анализ", Icons.Outlined.AutoAwesome)
 )
 
 @Composable
@@ -76,8 +84,22 @@ private fun FitPulseApp(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit)
     val current = backStack?.destination?.route
 
     Scaffold(
+        topBar = {
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Мой зал", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("программа · журнал · прогресс", fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { navController.navigate("watch") { launchSingleTop = true } }) {
+                    Icon(Icons.Outlined.Watch, null)
+                    Text("Часы")
+                }
+            }
+        },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = androidx.compose.ui.graphics.Color(0xFF151B23)) {
                 tabs.forEach { tab ->
                     NavigationBarItem(
                         selected = current == tab.route,
@@ -89,7 +111,7 @@ private fun FitPulseApp(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit)
                             }
                         },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
+                        label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) }
                     )
                 }
             }
@@ -110,6 +132,7 @@ private fun FitPulseApp(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit)
             }
             composable("workout") { WorkoutScreen(vm) }
             composable("progress") { ProgressScreen(vm) }
+            composable("history") { ProgressScreen(vm, history = true) }
             composable("watch") { WatchScreen(vm, onLaunchHealthPermissions) }
             composable("ai") { AiScreen(vm) }
         }
