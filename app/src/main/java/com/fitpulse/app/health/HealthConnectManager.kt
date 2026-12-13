@@ -2,7 +2,6 @@ package com.fitpulse.app.health
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
-import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
@@ -39,13 +38,7 @@ class HealthConnectManager(private val context: Context) {
 
     fun isAvailable(): Boolean = sdkStatus() == HealthConnectClient.SDK_AVAILABLE
 
-    suspend fun grantedPermissions(): Set<String> = try {
-        c().permissionController.getGrantedPermissions()
-    } catch (e: Exception) {
-        emptySet()
-    }
-
-    fun hasAllPermissions(granted: Set<String>): Boolean = granted.containsAll(PERMISSIONS)
+    suspend fun grantedPermissions(): Set<String> = c().permissionController.getGrantedPermissions()
 
     // ─────────── Пульс ───────────
 
@@ -92,22 +85,22 @@ class HealthConnectManager(private val context: Context) {
         val totalCalories: Double = 0.0
     )
 
-    suspend fun dailyTotals(day: LocalDate): DailyTotals {
+    suspend fun dailyTotals(day: LocalDate, access: HealthAccess? = null): DailyTotals {
         val zone = ZoneId.systemDefault()
         val start = day.atStartOfDay(zone).toInstant()
         val range = TimeRangeFilter.between(start, start.plusSeconds(86_400))
 
-        val steps = try {
+        val steps = if (access != null && HealthMetric.STEPS !in access) 0L else try {
             c().readRecords(ReadRecordsRequest(StepsRecord::class, timeRangeFilter = range))
                 .records.sumOf { it.count }
         } catch (e: Exception) { 0L }
 
-        val active = try {
+        val active = if (access != null && HealthMetric.ACTIVE !in access) 0.0 else try {
             c().readRecords(ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, timeRangeFilter = range))
                 .records.sumOf { it.energy.inKilocalories }
         } catch (e: Exception) { 0.0 }
 
-        val total = try {
+        val total = if (access != null && HealthMetric.TOTAL !in access) 0.0 else try {
             c().readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, timeRangeFilter = range))
                 .records.sumOf { it.energy.inKilocalories }
         } catch (e: Exception) { 0.0 }
@@ -173,7 +166,7 @@ class HealthConnectManager(private val context: Context) {
 
     // ─────────── Тренировки с часов / Samsung Health ───────────
 
-    suspend fun exerciseSessions(days: Int): List<WatchWorkout> {
+    suspend fun exerciseSessions(days: Int, access: HealthAccess? = null): List<WatchWorkout> {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val from = today.minusDays(days.toLong()).atStartOfDay(zone).toInstant()
@@ -190,8 +183,8 @@ class HealthConnectManager(private val context: Context) {
                     title = r.title ?: "Тренировка",
                     startTime = r.startTime,
                     endTime = r.endTime,
-                    avgHr = hrStats(r.startTime, r.endTime)?.avg,
-                    calories = activeCalories(r.startTime, r.endTime)
+                    avgHr = if (access != null && HealthMetric.PULSE !in access) null else hrStats(r.startTime, r.endTime)?.avg,
+                    calories = if (access != null && HealthMetric.ACTIVE !in access) null else activeCalories(r.startTime, r.endTime)
                 )
             }
     }
@@ -201,16 +194,4 @@ class HealthConnectManager(private val context: Context) {
             ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, timeRangeFilter = TimeRangeFilter.between(start, end))
         ).records.sumOf { it.energy.inKilocalories }.toInt()
     } catch (e: Exception) { null }
-
-    companion object {
-        /** Разрешения на чтение — ровно те, что объявлены в AndroidManifest. */
-        val PERMISSIONS: Set<String> = setOf(
-            HealthPermission.getReadPermission(HeartRateRecord::class),
-            HealthPermission.getReadPermission(StepsRecord::class),
-            HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
-            HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
-            HealthPermission.getReadPermission(SleepSessionRecord::class),
-            HealthPermission.getReadPermission(ExerciseSessionRecord::class)
-        )
-    }
 }

@@ -18,7 +18,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.OutlinedButton
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.fitpulse.app.health.HealthMetric
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -32,9 +35,13 @@ import java.time.Duration
 import java.time.ZoneId
 
 @Composable
-fun WatchScreen(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit) {
+fun WatchScreen(
+    vm: AppViewModel,
+    onLaunchHealthPermissions: () -> Unit,
+    onOpenHealthSettings: () -> Unit
+) {
     val ui by vm.healthUi.collectAsState()
-    LaunchedEffect(Unit) { vm.refreshHealth() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshHealth() }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -49,7 +56,7 @@ fun WatchScreen(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit) {
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Galaxy Watch 6 Classic → Samsung Health → Health Connect → FitPulse",
+                "Galaxy Watch 6 → Samsung Health → Health Connect → FitPulse",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
@@ -70,42 +77,68 @@ fun WatchScreen(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit) {
                                 "На Android 14 он встроен: Настройки → Безопасность и конфиденциальность → Health Connect.",
                         fontSize = 13.sp
                     )
-                    ui.needPermissions -> Column {
-                        Text("Разреши чтение: пульс, шаги, калории, сон, тренировки.", fontSize = 13.sp)
-                        Button(
-                            onClick = onLaunchHealthPermissions,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                        ) { Text("Разрешить доступ") }
-                    }
-                    else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Данные подключены",
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { vm.refreshHealth() }) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Обновить")
+                    else -> Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                when {
+                                    ui.checking -> "Проверяю разрешения…"
+                                    ui.access.complete -> "Доступ разрешён"
+                                    ui.access.enabled.isEmpty() -> "Требуется доступ к данным"
+                                    else -> "Частичный доступ"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(enabled = !ui.checking, onClick = vm::refreshHealth) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = "Обновить")
+                            }
+                        }
+                        if (ui.access.enabled.isNotEmpty()) {
+                            Text("Разрешено · " + ui.access.enabled.joinToString { it.label },
+                                color = MaterialTheme.colorScheme.tertiary, fontSize = 13.sp)
+                        }
+                        if (HealthMetric.PULSE in ui.access) {
+                            Text(when {
+                                ui.pulse != null -> "Пульс за последние 2 минуты · ${ui.pulse} уд/мин"
+                                ui.loading -> "Читаю данные…"
+                                else -> "Нет свежего замера за 2 минуты. Проверь синхронизацию Samsung Health."
+                            }, fontSize = 13.sp)
+                        } else {
+                            Text("Для отслеживания пульса достаточно разрешить «Пульс». Остальные категории можно выбрать отдельно.", fontSize = 13.sp)
+                        }
+                        ui.error?.let {
+                            Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 8.dp))
+                        }
+                        if (!ui.access.complete) {
+                            Button(
+                                onClick = onLaunchHealthPermissions,
+                                enabled = !ui.checking,
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                            ) { Text(if (ui.access.enabled.isEmpty()) "Разрешить доступ" else "Разрешить ещё") }
+                        }
+                        OutlinedButton(onClick = onOpenHealthSettings, modifier = Modifier.fillMaxWidth()) {
+                            Text("Настройки Health Connect")
                         }
                     }
                 }
             }
         }
 
-        if (!ui.needPermissions && ui.available) {
-            item {
+        if (ui.available && !ui.loading && ui.access.enabled.isNotEmpty()) {
+            if (ui.access.enabled.any { it in listOf(HealthMetric.STEPS, HealthMetric.ACTIVE, HealthMetric.SLEEP) }) item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatCell("Шаги сегодня", ui.todaySteps.toString(), Modifier.weight(1f))
-                    StatCell("Активные калории", "${ui.todayActiveCalories.toInt()} ккал", Modifier.weight(1f))
-                    StatCell("Сон", ui.lastNightSleepMinutes?.let { Fmt.sleep(it) } ?: "—", Modifier.weight(1f))
+                    if (HealthMetric.STEPS in ui.access) StatCell("Шаги сегодня", ui.todaySteps.toString(), Modifier.weight(1f))
+                    if (HealthMetric.ACTIVE in ui.access) StatCell("Активные калории", "${ui.todayActiveCalories.toInt()} ккал", Modifier.weight(1f))
+                    if (HealthMetric.SLEEP in ui.access) StatCell("Сон", ui.lastNightSleepMinutes?.let { Fmt.sleep(it) } ?: "—", Modifier.weight(1f))
                 }
             }
-            item {
+            if (HealthMetric.STEPS in ui.access) item {
                 SectionCard("Шаги, 14 дней") {
                     BarChart(ui.stepsHistory.takeLast(14).map { Fmt.dateShort(it.first) to it.second.toFloat() })
                 }
             }
-            item {
+            if (HealthMetric.SLEEP in ui.access) item {
                 SectionCard("Сон, часов (7 ночей)") {
                     BarChart(
                         ui.sleepHistory.map { Fmt.dowShort(it.nightDate) to it.minutes / 60f },
@@ -113,7 +146,7 @@ fun WatchScreen(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit) {
                     )
                 }
             }
-            item {
+            if (HealthMetric.EXERCISE in ui.access) item {
                 SectionCard("Тренировки с часов (30 дней)") {
                     if (ui.workouts.isEmpty()) {
                         Text(
@@ -149,21 +182,21 @@ fun WatchScreen(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit) {
         item {
             SectionCard("Как подключить часы") {
                 Text(
-                    "1. Galaxy Watch носится как обычно — данные автоматически синхронизируются с Samsung Health на телефоне.",
+                    "1. Сопряги часы с телефоном через Galaxy Wearable. Убедись, что пульс виден в Samsung Health.",
                     fontSize = 13.sp
                 )
                 Text(
-                    "2. В Samsung Health открой Настройки (⋮) → «Health Connect» и включи синхронизацию всех типов данных: пульс, шаги, калории, сон, упражнения.",
+                    "2. В Samsung Health открой Настройки (⋮) → «Health Connect» и разреши запись пульса и других нужных данных.",
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Text(
-                    "3. На Android 14: Настройки телефона → Безопасность и конфиденциальность → Health Connect.",
+                    "3. Нажми «Разрешить доступ». Если диалог не открылся, выбери «Настройки Health Connect» → «Разрешения для приложений» → FitPulse.",
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Text(
-                    "4. Вернись сюда и нажми «Разрешить доступ». Данные подтягиваются при каждом открытии вкладки.",
+                    "4. Разреши чтение пульса и вернись в FitPulse. Приложение проверит доступ автоматически.",
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp)
                 )

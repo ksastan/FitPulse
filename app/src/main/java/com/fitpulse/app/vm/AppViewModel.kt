@@ -21,6 +21,11 @@ import com.fitpulse.app.data.SessionDao
 import com.fitpulse.app.data.SetLogEntity
 import com.fitpulse.app.data.SettingsStorage
 import com.fitpulse.app.data.WorkoutSessionEntity
+import com.fitpulse.app.health.HealthAccess
+import com.fitpulse.app.health.HealthMetric
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import com.fitpulse.app.health.HealthConnectManager
 import com.fitpulse.app.health.NightSleep
 import com.fitpulse.app.health.WatchWorkout
@@ -413,7 +418,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     data class HealthUi(
         val loaded: Boolean = false,
         val available: Boolean = false,
-        val needPermissions: Boolean = true,
+        val access: HealthAccess = HealthAccess(),
+        val checking: Boolean = false,
+        val loading: Boolean = false,
+        val error: String? = null,
+        val pulse: Int? = null,
         val todaySteps: Long = 0,
         val todayActiveCalories: Double = 0.0,
         val lastNightSleepMinutes: Long? = null,
@@ -425,29 +434,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _healthUi = MutableStateFlow(HealthUi())
     val healthUi: StateFlow<HealthUi> = _healthUi.asStateFlow()
 
+    private var refreshJob: Job? = null
+    private var lastRequestDenied = false
+
+    fun permissionResult(granted: Set<String>) {
+        lastRequestDenied = granted.isEmpty()
+        refreshHealth()
+    }
+
+    fun healthLaunchFailed(message: String) {
+        refreshJob?.cancel()
+        _healthUi.value = _healthUi.value.copy(error = message, checking = false, loading = false)
+    }
+
     fun refreshHealth() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             if (!health.isAvailable()) {
-                _healthUi.value = HealthUi(loaded = true, available = false)
+                _healthUi.value = HealthUi(loaded = true)
                 return@launch
             }
-            val granted = health.grantedPermissions()
-            if (!health.hasAllPermissions(granted)) {
-                _healthUi.value = HealthUi(loaded = true, available = true, needPermissions = true)
+            _healthUi.value = _healthUi.value.copy(checking = true)
+            val granted = withTimeoutOrNull(8000) {
+                runCatching { health.grantedPermissions() }.getOrNull()
+            }
+            ensureActive()
+            if (granted == null) {
+                _healthUi.value = HealthUi(loaded = true, available = true,
+                    error = "Не удалось проверить разрешения. Открой Health Connect и проверь доступ для FitPulse.")
                 return@launch
             }
-            val today = runCatching { health.dailyTotals(LocalDate.now()) }.getOrNull()
-            _healthUi.value = HealthUi(
-                loaded = true,
-                available = true,
-                needPermissions = false,
+            val access = HealthAccess(granted)
+            if (access.complete) lastRequestDenied = false
+            val state = HealthUi(
+                loaded = true, available = true, access = access,
+                error = if (lastRequestDenied) "Новых разрешений нет. Если системное окно не появляется, выбери FitPulse в настройках Health Connect." else null
+            )
+            if (access.enabled.isEmpty()) {
+                _healthUi.value = state
+                return@launch
+            }
+            _healthUi.value = state.copy(loading = true)
+            val pulse = if (HealthMetric.PULSE in access) health.currentHeartRate() else null
+            ensureActive()
+            _healthUi.value = state.copy(loading = true, pulse = pulse)
+            val today = if (HealthMetric.STEPS in access || HealthMetric.ACTIVE in access)
+                health.dailyTotals(LocalDate.now(), access) else null
+            val data = state.copy(
+                pulse = pulse,
                 todaySteps = today?.steps ?: 0,
                 todayActiveCalories = today?.activeCalories ?: 0.0,
-                lastNightSleepMinutes = runCatching { health.lastNightSleep() }.getOrNull(),
-                stepsHistory = runCatching { health.stepsHistory(14) }.getOrNull() ?: emptyList(),
-                sleepHistory = runCatching { health.sleepHistory(7) }.getOrNull() ?: emptyList(),
-                workouts = runCatching { health.exerciseSessions(30) }.getOrNull() ?: emptyList()
+                lastNightSleepMinutes = if (HealthMetric.SLEEP in access) health.lastNightSleep() else null,
+                stepsHistory = if (HealthMetric.STEPS in access) health.stepsHistory(14) else emptyList(),
+                sleepHistory = if (HealthMetric.SLEEP in access) health.sleepHistory(7) else emptyList(),
+                workouts = if (HealthMetric.EXERCISE in access) health.exerciseSessions(30, access) else emptyList()
             )
+            ensureActive()
+            _healthUi.value = data
         }
     }
 

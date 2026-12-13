@@ -1,5 +1,8 @@
 package com.fitpulse.app
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,7 +36,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.fitpulse.app.health.HealthConnectManager
+import androidx.health.connect.client.HealthConnectClient
 import com.fitpulse.app.ui.AiScreen
 import com.fitpulse.app.ui.FitPulseTheme
 import com.fitpulse.app.ui.PlanScreen
@@ -49,8 +52,41 @@ class MainActivity : ComponentActivity() {
     /** Запрос разрешений Health Connect (пульс, шаги, калории, сон, тренировки). */
     private val healthPermissionsLauncher =
         registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
-            vm.refreshHealth()
+            vm.permissionResult(it)
         }
+
+    private fun requestAccess() {
+        val missing = vm.healthUi.value.access.missing
+        if (missing.isEmpty()) return
+        try {
+            healthPermissionsLauncher.launch(missing)
+        } catch (_: ActivityNotFoundException) {
+            vm.healthLaunchFailed("Android не нашёл окно разрешений. Проверь настройки Health Connect.")
+        } catch (_: SecurityException) {
+            vm.healthLaunchFailed("Android отклонил запрос. Проверь доступ для FitPulse в Health Connect.")
+        }
+    }
+
+    private fun openHealthSettings() {
+        val intents = buildList {
+            if (Build.VERSION.SDK_INT >= 34) {
+                add(Intent(android.health.connect.HealthConnectManager.ACTION_MANAGE_HEALTH_PERMISSIONS)
+                    .putExtra(Intent.EXTRA_PACKAGE_NAME, packageName))
+            }
+            add(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))
+        }
+        for (intent in intents) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: ActivityNotFoundException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            }
+        }
+        vm.healthLaunchFailed("Найди Health Connect в настройках телефона и открой «Разрешения для приложений» → FitPulse.")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,9 +94,8 @@ class MainActivity : ComponentActivity() {
             FitPulseTheme {
                 FitPulseApp(
                     vm = vm,
-                    onLaunchHealthPermissions = {
-                        healthPermissionsLauncher.launch(HealthConnectManager.PERMISSIONS)
-                    }
+                    onLaunchHealthPermissions = ::requestAccess,
+                    onOpenHealthSettings = ::openHealthSettings
                 )
             }
         }
@@ -78,7 +113,11 @@ private val tabs = listOf(
 )
 
 @Composable
-private fun FitPulseApp(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit) {
+private fun FitPulseApp(
+    vm: AppViewModel,
+    onLaunchHealthPermissions: () -> Unit,
+    onOpenHealthSettings: () -> Unit
+) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
@@ -133,7 +172,7 @@ private fun FitPulseApp(vm: AppViewModel, onLaunchHealthPermissions: () -> Unit)
             composable("workout") { WorkoutScreen(vm) }
             composable("progress") { ProgressScreen(vm) }
             composable("history") { ProgressScreen(vm, history = true) }
-            composable("watch") { WatchScreen(vm, onLaunchHealthPermissions) }
+            composable("watch") { WatchScreen(vm, onLaunchHealthPermissions, onOpenHealthSettings) }
             composable("ai") { AiScreen(vm) }
         }
     }

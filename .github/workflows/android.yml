@@ -50,8 +50,37 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  watch-permissions:
+    # Exercise the actual Android permission flow once per push, including PR branches.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: "platforms;android-35 build-tools;34.0.0 platform-tools"
+      - run: ./gradlew --no-daemon assembleDebug
+      - name: Enable hardware acceleration for the emulator
+        run: sudo chown "$(id -un)" /dev/kvm
+      - name: Check permission request and settings on Android 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 ci/watch_permissions.py
+
   release:
-    needs: verify
+    needs: [verify, watch-permissions]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
