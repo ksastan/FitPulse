@@ -1,5 +1,7 @@
 package com.fitpulse.app.health
 
+import com.fitpulse.link.WorkoutTimer
+
 import com.fitpulse.app.data.activitySport
 
 import android.content.Context
@@ -34,7 +36,30 @@ object WatchLink {
             }.addOnFailureListener { status.value = "Нет связи с Wear OS" }
     }
 
+    @Volatile private var timer: WorkoutTimer? = null
+    @Volatile private var lastSync = 0L
+
+    fun updateTimer(context: Context, value: WorkoutTimer) {
+        timer = value
+        Wearable.getNodeClient(context).connectedNodes.addOnSuccessListener { nodes ->
+            if (value == timer) nodes.forEach {
+                Wearable.getMessageClient(context).sendMessage(it.id, Link.TIMER, value.encode())
+            }
+        }
+    }
+
+    // Reconcile after reconnect or a late watch start. The watch ignores repeats.
+    fun syncTimer(messages: MessageClient, node: String, session: Long) {
+        val value = timer?.takeIf { it.session == session } ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastSync < 15_000) return
+        lastSync = now
+        messages.sendMessage(node, Link.TIMER, value.encode())
+    }
+
     fun stop(context: Context, token: Long) {
+        timer = null
+        lastSync = 0
         Wearable.getNodeClient(context).connectedNodes.addOnSuccessListener { nodes ->
             nodes.forEach { Wearable.getMessageClient(context).sendMessage(it.id, Link.STOP, token.toString().toByteArray()) }
         }
@@ -73,6 +98,7 @@ class PulseListener : WearableListenerService() {
                         }
                         val values = Link.decode(event.data, session.startedAt, System.currentTimeMillis())
                         if (values.isNotEmpty()) {
+                            WatchLink.syncTimer(messages, event.sourceNodeId, sender)
                             dao.addPulse(values.map { LiveHr(session.id, it.time, it.bpm) })
                             WatchLink.status.value = "Ждём свежий пульс с часов"
                         }

@@ -1,5 +1,7 @@
 package com.fitpulse.watch
 
+import com.fitpulse.link.Phase
+
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -81,10 +83,23 @@ class WatchActivity : Activity(), MessageClient.OnMessageReceivedListener {
         render = MainScope().launch {
             while (isActive) {
                 val current = TrainingService.running
-                label.text = current?.sport?.title
-                    ?: TrainingService.error ?: if (allowed()) hint else "Нужен доступ к пульсу и активности"
+                val timer = TrainingService.timer
+                val now = System.currentTimeMillis()
+                label.text = when (timer?.phase) {
+                    Phase.SET -> "Подход  ${timer.display(now)}"
+                    Phase.REST -> "Отдых  ${timer.display(now)}"
+                    Phase.READY -> "Отдых завершён"
+                    else -> current?.sport?.title ?: TrainingService.error
+                        ?: if (allowed()) hint else "Нужен доступ к пульсу и активности"
+                }
+                label.setTextColor(Color.parseColor(when (timer?.phase) {
+                    Phase.SET -> "#FF986D"
+                    Phase.REST -> "#75BCFF"
+                    Phase.READY -> "#49E594"
+                    else -> "#EEF3FA"
+                }))
                 heart.visibility = if (current == null) View.GONE else View.VISIBLE
-                val bpm = TrainingService.last?.current(System.currentTimeMillis(), current?.session ?: 0L)
+                val bpm = TrainingService.last?.current(now, current?.session ?: 0L)
                 heart.text = "♥ ${bpm ?: "—"}"
                 action.text = when {
                     current != null -> "Стоп на часах"

@@ -1,5 +1,6 @@
 """Disposable API 35 emulator only. Check tabs, history, permissions and real Health Connect IO."""
 import re
+from pathlib import Path
 import subprocess
 import time
 from xml.etree import ElementTree
@@ -89,6 +90,11 @@ def check_ui(variant, package):
     tap(package, "План")
     # Start directly from Plan, finish, then verify the actual Plan controls return.
     tap(package, "Начать тренировку", scroll=True)
+    tap(package, "Начать подход 1 из 3", scroll=True)
+    tap(package, "Время подхода")
+    tap(package, "Завершить и записать подход", scroll=True)
+    tap(package, "Время отдыха")
+    tap(package, "Пропустить")
     tap(package, "Завершить тренировку")
     tap(package, "Завершить")
     tap(package, "План")
@@ -122,12 +128,21 @@ def check_health_provider():
         adb("shell", "pm", "grant", "com.fitpulse.app", "android.permission.health." + permission)
     adb("install", "test-apk/app-debug-androidTest.apk")
     result = subprocess.check_output([
-        "adb", "shell", "am", "instrument", "-w",
+        "adb", "shell", "am", "instrument", "-w", "-e", "captureTimers", "true",
         "com.fitpulse.app.test/androidx.test.runner.AndroidJUnitRunner"
     ], text=True, timeout=120)
     print(result, flush=True)
-    if "OK (2 tests)" not in result:
-        raise AssertionError("Health Connect or program persistence tests did not pass")
+    if "OK (3 tests)" not in result:
+        raise AssertionError("Health Connect, timer or program persistence tests did not pass")
+
+    folder = Path("timer-screenshots")
+    folder.mkdir(exist_ok=True)
+    for phase in ["set", "rest", "ready"]:
+        image = subprocess.check_output(["adb", "exec-out", "run-as", "com.fitpulse.app",
+                                         "cat", f"files/timer-{phase}.png"], timeout=30)
+        if not image.startswith(b"\x89PNG"):
+            raise AssertionError(f"Missing screenshot for {phase}")
+        (folder / f"{phase}.png").write_bytes(image)
 
 
 # Give the system launcher time to finish first-boot setup before installing the app.

@@ -1,5 +1,9 @@
 package com.fitpulse.app.vm
 
+import com.fitpulse.link.WorkoutTimer
+import com.fitpulse.link.Phase
+import com.fitpulse.link.signalRestComplete
+
 import com.fitpulse.link.Sport
 import com.fitpulse.app.data.activitySport
 
@@ -52,9 +56,10 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel @JvmOverloads constructor(
+    app: Application, private val db: FitPulseDatabase = FitPulseDatabase.get(app)
+) : AndroidViewModel(app) {
 
-    private val db = FitPulseDatabase.get(app)
     private val exerciseDao = db.exerciseDao()
     private val sessionDao = db.sessionDao()
     private val bodyWeightDao = db.bodyWeightDao()
@@ -198,9 +203,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Обновляет списки альтернатив в идущей тренировке после правки плана. */
     private suspend fun rebuildWorkoutAlternatives() {
         val w = _workout.value ?: return
-        _workout.value = w.copy(
-            exercises = w.exercises.map { it.copy(alternatives = exerciseDao.alternativesFor(it.original.id)) }
-        )
+        val alternatives = w.exercises.associate { it.original.id to exerciseDao.alternativesFor(it.original.id) }
+        val live = _workout.value?.takeIf { it.sessionId == w.sessionId } ?: return
+        _workout.value = live.copy(exercises = live.exercises.map {
+            it.copy(alternatives = alternatives[it.original.id].orEmpty())
+        })
     }
 
     // ─────────────────────── Активная тренировка ───────────────────────
@@ -229,14 +236,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val exercises: List<ActiveExercise>,
         val sport: Sport,
         val currentHr: Int? = null,
-        val resting: Boolean = false,
-        val restSecondsElapsed: Int = 0,
-        val restHrTarget: Int = 120,
+        val timer: WorkoutTimer = WorkoutTimer(startedAt),
         val activeIndex: Int? = null,
-        val beganAt: Long? = null,
-        val restStarted: Long? = null,
         val nextIndex: Int? = null,
-        val targetSec: Int? = null,
         val saving: Boolean = false
     )
 
@@ -342,23 +344,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return recent.filter { it.sessionId == recent.first().sessionId }.sortedBy { it.timestamp }
     }
 
+    private fun changeTimer(state: WorkoutState, timer: WorkoutTimer) {
+        val previous = state.timer
+        _workout.value = state.copy(timer = timer)
+        if (timer == previous) return
+        WatchLink.updateTimer(getApplication(), timer)
+        if (previous.phase == Phase.REST && timer.phase == Phase.READY) {
+            getApplication<Application>().signalRestComplete()
+        }
+    }
+
     fun beginSet(index: Int) {
         val w = _workout.value ?: return
-        if (!w.saving && w.activeIndex == null) {
-            _workout.value = w.copy(activeIndex = index, beganAt = System.currentTimeMillis(),
-                resting = false, nextIndex = null, currentHr = null)
+        if (!w.saving && w.activeIndex == null && index in w.exercises.indices) {
+            changeTimer(w.copy(activeIndex = index, nextIndex = null, currentHr = null),
+                WorkoutTimer(w.startedAt, Phase.SET, System.currentTimeMillis()))
         }
     }
 
     fun cancelSet() {
         val w = _workout.value ?: return
-        if (!w.saving) _workout.value = w.copy(activeIndex = null, beganAt = null)
+        if (!w.saving && w.activeIndex != null) changeTimer(w.copy(activeIndex = null),
+            WorkoutTimer(w.startedAt, Phase.IDLE, System.currentTimeMillis()))
     }
 
     fun logSet(exIndex: Int, reps: Int, weightKg: Double) {
         val w = _workout.value ?: return
         val ex = w.exercises.getOrNull(exIndex) ?: return
-        val start = w.beganAt ?: return
+        val start = w.timer.since
         if (w.saving || w.activeIndex != exIndex) return
         val end = System.currentTimeMillis()
         val previous = w.exercises.flatMap { it.logs }.maxOfOrNull { it.timestamp }
@@ -376,10 +389,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val partner = w.exercises.indexOfFirst { it.original.id == ex.original.partnerId }
             val next = partner.takeIf { it >= 0 && nextInPair(updated.logs.size,
                 w.exercises[it].logs.size, w.exercises[it].setsTarget) }
-            _workout.value = w.copy(
+            val timer = if (next == null) WorkoutTimer(w.startedAt, Phase.REST, end, ex.original.restSec ?: 0)
+                else WorkoutTimer(w.startedAt, Phase.IDLE, end)
+            changeTimer(w.copy(
                 exercises = w.exercises.toMutableList().also { it[exIndex] = updated },
-                resting = next == null, nextIndex = next, restStarted = end, targetSec = ex.original.restSec,
-                activeIndex = null, beganAt = null, restSecondsElapsed = 0, currentHr = null)
+                nextIndex = next, activeIndex = null, currentHr = null), timer)
         }
     }
 
@@ -426,7 +440,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun skipRest() {
-        _workout.value = _workout.value?.copy(resting = false)
+        val w = _workout.value ?: return
+        if (!w.saving && (w.timer.phase == Phase.REST || w.timer.phase == Phase.READY)) {
+            changeTimer(w, WorkoutTimer(w.startedAt, Phase.IDLE, System.currentTimeMillis()))
+        }
     }
 
     fun finishWorkout(end: Long, effort: Int?, gameNote: String?) {
@@ -536,11 +553,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val point = sessionDao.latestPulse(id)
                 val w = _workout.value?.takeIf { it.sessionId == id && !it.saving } ?: continue
                 val now = System.currentTimeMillis()
-                val hr = point?.let { Reading(it.time, it.bpm).current(now, w.beganAt ?: w.restStarted ?: w.startedAt) }
-                _workout.value = w.copy(currentHr = hr,
-                    restSecondsElapsed = if (w.resting && w.restStarted != null)
-                        ((now - w.restStarted) / 1000).toInt().coerceAtLeast(0) else w.restSecondsElapsed,
-                    resting = w.resting && (hr == null || hr >= w.restHrTarget))
+                val sample = point?.let { Reading(it.time, it.bpm) }
+                val hr = sample?.current(now, w.timer.since)
+                changeTimer(w.copy(currentHr = hr), w.timer.checkRest(now, sample))
             }
         }
     }

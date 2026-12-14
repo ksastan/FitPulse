@@ -1,5 +1,9 @@
 package com.fitpulse.app.ui
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.fitpulse.link.WorkoutTimer
+import com.fitpulse.link.Phase
+
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 
@@ -31,7 +35,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -161,53 +164,65 @@ private fun accent(type: String) = when (type) {
 // ─────────────────────── Активная тренировка ───────────────────────
 
 @Composable
+private fun WorkoutHeader(vm: AppViewModel, w: AppViewModel.WorkoutState, now: Long) {
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(w.dayName, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                val elapsedMin = ((now - w.startedAt) / 60_000).toInt()
+                Text(
+                    "Прошло $elapsedMin мин из ${w.targetMinutes}",
+                    fontSize = 12.sp,
+                    color = if (elapsedMin > w.targetMinutes) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            w.currentHr?.let { hr ->
+                Text(
+                    "$hr уд/мин",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (hr >= WorkoutTimer.HR_TARGET) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+
+    if (w.currentHr == null) {
+        val status by vm.watchStatus.collectAsState()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("♥ —  ·  $status", Modifier.weight(1f), fontSize = 12.sp)
+            TextButton(enabled = !w.saving, onClick = vm::reconnectWatch) { Text("Подключить") }
+        }
+    }
+}
+
+@Composable
 private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var confirmFinish by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(w.timer.since) {
         while (true) {
             now = System.currentTimeMillis()
-            delay(1000)
+            delay(1000 - (now - w.timer.since).coerceAtLeast(0) % 1000)
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(w.dayName, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    val elapsedMin = ((now - w.startedAt) / 60_000).toInt()
-                    Text(
-                        "Прошло $elapsedMin мин из ${w.targetMinutes}",
-                        fontSize = 12.sp,
-                        color = if (elapsedMin > w.targetMinutes) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                w.currentHr?.let { hr ->
-                    Text(
-                        "$hr уд/мин",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (hr >= w.restHrTarget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+        when (w.timer.phase) {
+            Phase.SET, Phase.REST -> BoxWithConstraints(Modifier.fillMaxWidth()) {
+                TrainingTimer(w, now, maxHeight < 380.dp, vm::skipRest, vm::reconnectWatch)
+            }
+            Phase.READY -> {
+                RestComplete(w.timer, "Понятно", vm::skipRest)
+                w.currentHr?.let {
+                    Text("Сейчас ♥ $it уд/мин", modifier = Modifier.padding(horizontal = 16.dp), fontSize = 14.sp)
                 }
             }
-        }
-
-        if (w.currentHr == null) {
-            val status by vm.watchStatus.collectAsState()
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("♥ —  ·  $status", Modifier.weight(1f), fontSize = 12.sp)
-                TextButton(enabled = !w.saving, onClick = vm::reconnectWatch) { Text("Подключить") }
-            }
-        }
-        w.beganAt?.let {
-            Text("Подход · ${Fmt.min(((now - it).coerceAtLeast(0) / 1000).toInt())}",
-                modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.tertiary)
+            Phase.IDLE -> WorkoutHeader(vm, w, now)
         }
         val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
         LaunchedEffect(w.nextIndex) {
@@ -234,26 +249,8 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
             }
         }
 
-        if (w.resting) {
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    w.targetSec?.let { Text("План отдыха · ${Fmt.min(it)}") }
-                    val hrTxt = w.currentHr?.toString() ?: "—"
-                    val ready = w.currentHr != null && w.currentHr < w.restHrTarget
-                    Text(
-                        "Отдых ${Fmt.min(w.restSecondsElapsed)} · пульс $hrTxt · цель < ${w.restHrTarget}${if (ready) " — можно подход!" else ""}",
-                        fontSize = 13.sp,
-                        color = if (ready) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                    )
-                    TextButton(onClick = { vm.skipRest() }) {
-                        Text("Пропустить отдых", fontSize = 13.sp)
-                    }
-                }
-            }
-        }
-
-        Button(
-            enabled = w.activeIndex == null && !w.saving,
+        if (w.activeIndex == null) Button(
+            enabled = !w.saving,
             onClick = { confirmFinish = true },
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)

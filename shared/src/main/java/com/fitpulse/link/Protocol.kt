@@ -7,6 +7,7 @@ object Link {
     const val READY = "/fitpulse/ready"
     const val START = "/fitpulse/start"
     const val STOP = "/fitpulse/stop"
+    const val TIMER = "/fitpulse/timer"
     const val PULSE = "/fitpulse/pulse"
     const val STATUS = "/fitpulse/status"
     const val BUSY = "/fitpulse/busy"

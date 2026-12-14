@@ -1,5 +1,9 @@
 package com.fitpulse.app
 
+import com.fitpulse.link.Phase
+import com.fitpulse.app.ui.RestComplete
+import androidx.compose.runtime.collectAsState
+
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
@@ -117,14 +121,15 @@ private val tabs = listOf(
 )
 
 @Composable
-private fun FitPulseApp(
+internal fun FitPulseApp(
     vm: AppViewModel,
     onLaunchHealthPermissions: () -> Unit,
     onLaunchExportPermissions: () -> Unit,
-    onOpenHealthSettings: () -> Unit
+    onOpenHealthSettings: () -> Unit,
+    initialTab: String = "plan"
 ) {
     // Tabs are peers. Neither a workout nor the watch screen belongs to the Plan back stack.
-    var tabRoute by rememberSaveable { mutableStateOf("plan") }
+    var tabRoute by rememberSaveable { mutableStateOf(initialTab) }
     var watch by rememberSaveable { mutableStateOf(false) }
     val state = rememberSaveableStateHolder()
     BackHandler(enabled = watch || tabRoute != "plan") {
@@ -133,16 +138,16 @@ private fun FitPulseApp(
 
     Scaffold(
         topBar = {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Мой зал", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("программа · журнал · прогресс", fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton(onClick = { watch = !watch }) {
-                    Icon(Icons.Outlined.Watch, null)
-                    Text(if (watch) "Назад" else "Часы")
+            Column(Modifier.statusBarsPadding()) {
+                AppHeader(watch) { watch = !watch }
+                if (watch || tabRoute != "workout") {
+                    val current by vm.workout.collectAsState()
+                    current?.timer?.takeIf { it.phase == Phase.READY }?.let {
+                        RestComplete(it, "К занятию") {
+                            watch = false
+                            tabRoute = "workout"
+                        }
+                    }
                 }
             }
         },
@@ -174,6 +179,22 @@ private fun FitPulseApp(
                     "ai" -> AiScreen(vm)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AppHeader(watch: Boolean, toggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+        .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Мой зал", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("программа · журнал · прогресс", fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton(onClick = toggle) {
+            Icon(Icons.Outlined.Watch, null)
+            Text(if (watch) "Назад" else "Часы")
         }
     }
 }

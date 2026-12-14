@@ -1,5 +1,9 @@
 package com.fitpulse.watch
 
+import com.fitpulse.link.WorkoutTimer
+import com.fitpulse.link.Phase
+import com.fitpulse.link.signalRestComplete
+
 import com.fitpulse.link.Sport
 
 import android.app.*
@@ -20,6 +24,8 @@ class TrainingService : Service(), ExerciseUpdateCallback, MessageClient.OnMessa
         var running: Command? = null
             private set
         var last: Reading? = null
+            private set
+        var timer: WorkoutTimer? = null
             private set
         var error: String? = null
     }
@@ -104,8 +110,17 @@ class TrainingService : Service(), ExerciseUpdateCallback, MessageClient.OnMessa
     }
 
     override fun onMessageReceived(event: MessageEvent) {
-        if (event.sourceNodeId == phone && event.path == Link.STOP &&
-            event.data.decodeToString() == running?.session.toString()) finish()
+        val command = running ?: return
+        if (stopping || event.sourceNodeId != phone) return
+        when (event.path) {
+            Link.STOP -> if (event.data.decodeToString() == command.session.toString()) finish()
+            Link.TIMER -> if (!command.sport.cardio) {
+                val now = System.currentTimeMillis()
+                val update = WorkoutTimer.receive(event.data, command.session, timer, now) ?: return
+                timer = update
+                if (update.phase == Phase.READY && now - update.changedAt <= 10_000) signalRestComplete()
+            }
+        }
     }
 
     override fun onRegistered() = Unit
@@ -158,6 +173,7 @@ class TrainingService : Service(), ExerciseUpdateCallback, MessageClient.OnMessa
         client.clearUpdateCallbackAsync(this)
         scope.cancel()
         running = null
+        timer = null
         last = null
         super.onDestroy()
     }
