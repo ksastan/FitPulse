@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,6 +60,9 @@ import com.fitpulse.app.MUSCLE_GROUPS
 import com.fitpulse.app.data.ExerciseAlternativeEntity
 import com.fitpulse.app.data.ExerciseEntity
 import com.fitpulse.app.data.PlanDayEntity
+import com.fitpulse.app.data.Schedule
+import com.fitpulse.app.data.partnersFor
+import java.time.LocalDate
 import com.fitpulse.app.defaultStepKg
 import com.fitpulse.app.vm.AppViewModel
 import kotlinx.coroutines.launch
@@ -73,12 +75,63 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Заменить силовые дни?") },
-        text = { Text("Пн · Жим, турник, бабочка + нижний блок.\nПт · Тяга штанги, брусья, верхний блок.\nТекущую версию можно будет вернуть.") },
+        text = { Text("А · Жим, турник, бабочка + нижний блок.\nБ · Тяга штанги, брусья, верхний блок.\nТекущую версию можно будет вернуть.") },
         confirmButton = { TextButton(onClick = { vm.replaceProgram(); confirm = false }) { Text("Применить") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } }
     )
     val plan by vm.plan.collectAsState()
     val scope = rememberCoroutineScope()
+
+    var moving by remember { mutableStateOf<AppViewModel.PlanItem?>(null) }
+    var pairing by remember { mutableStateOf<ExerciseEntity?>(null) }
+    var deleting by remember { mutableStateOf<ExerciseEntity?>(null) }
+    moving?.let { row ->
+        var weekly by remember { mutableStateOf(false) }
+        val schedule = if (weekly) vm.settings.regular() else vm.settings.schedule()
+        val monday = Schedule.week(LocalDate.now())
+        AlertDialog(onDismissRequest = { moving = null }, title = { Text("Перенести · ${row.day.name}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Switch(checked = weekly, onCheckedChange = { weekly = it })
+                        Text(if (weekly) "  Каждую неделю" else "  Только на этой неделе")
+                    }
+                    Text("Если день занят, тренировки поменяются местами.", fontSize = 12.sp)
+                    schedule.order.forEachIndexed { index, id ->
+                        val target = index + 1L
+                        val other = plan.first { it.day.id == id }.day
+                        val date = if (weekly) "" else " " + Fmt.dateShort(monday.plusDays(index.toLong()))
+                        TextButton(enabled = id != row.day.id || (weekly && row.weekday != target),
+                            onClick = { vm.move(row.day.id, target, weekly); moving = null }) {
+                            Text("${Fmt.dow(target)}$date · ${other.name}")
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { moving = null }) { Text("Отмена") } })
+    }
+    pairing?.let { row ->
+        AlertDialog(onDismissRequest = { pairing = null }, title = { Text("Суперсет · ${row.name}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Выбери второе упражнение")
+                    plan.flatMap { it.exercises }.partnersFor(row.id).forEach { partner ->
+                        TextButton(onClick = {
+                            scope.launch { vm.pair(row.id, partner.id) }
+                            pairing = null
+                        }) { Text(partner.name) }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { pairing = null }) { Text("Отмена") } })
+    }
+    deleting?.let { row ->
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Удалить «${row.name}»?") },
+            text = { Text("Замены и связь суперсета будут удалены. История сохранится.") },
+            confirmButton = { TextButton(onClick = {
+                scope.launch { vm.deleteExerciseSuspend(row) }
+                deleting = null
+            }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } })
+    }
 
     var editExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
     var altsExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
@@ -97,7 +150,9 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Пн и Пт · силовые до 40 мин   /   Вт · теннис 60 мин",
+                plan.filter { it.day.type != "REST" }.joinToString("   ·   ") {
+                    Fmt.dow(it.weekday) + if (it.day.type == "GYM") " зал" else " теннис"
+                },
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
@@ -116,12 +171,15 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
             DayCard(
                 edit = edit && active == null,
                 active = active != null,
-                onPair = { scope.launch { vm.updateExerciseSuspend(it) } },
+                onPair = { pairing = it },
+                onUnpair = { id -> scope.launch { vm.pair(id, null) } },
+                weekday = item.weekday,
+                onMove = { moving = item },
                 day = item.day,
                 exercises = item.exercises,
                 onEdit = { editExercise = it },
                 onAlts = { altsExercise = it },
-                onDelete = { ex -> scope.launch { vm.deleteExerciseSuspend(ex) } },
+                onDelete = { deleting = it },
                 onAdd = { addDayId = item.day.id },
                 onStart = {
                     vm.startWorkout(item.day.id)
@@ -138,7 +196,7 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
             dayId = base.dayId,
             onDelete = {
                 val e = editExercise
-                if (e != null) scope.launch { vm.deleteExerciseSuspend(e) }
+                deleting = e
                 editExercise = null
             },
             onSave = { entity ->
@@ -172,6 +230,7 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
 @Composable
 private fun DayCard(
     edit: Boolean, active: Boolean, onPair: (ExerciseEntity) -> Unit,
+    onUnpair: (Long) -> Unit, weekday: Long, onMove: () -> Unit,
     day: PlanDayEntity,
     exercises: List<ExerciseEntity>,
     onEdit: (ExerciseEntity) -> Unit,
@@ -185,7 +244,7 @@ private fun DayCard(
         "TENNIS" -> DayColors.tennis
         else -> DayColors.rest
     }
-    val isToday = java.time.LocalDate.now().dayOfWeek.value.toLong() == day.id
+    val isToday = java.time.LocalDate.now().dayOfWeek.value.toLong() == weekday
 
     Card(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -194,7 +253,7 @@ private fun DayCard(
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(Fmt.dow(day.id), color = accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(Fmt.dow(weekday), color = accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(10.dp))
                 Text(day.name, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 if (isToday) {
@@ -214,6 +273,9 @@ private fun DayCard(
                 }
             }
 
+            if (day.type != "REST" && !active) {
+                TextButton(onClick = onMove) { Text("Перенести") }
+            }
             if (day.type == "GYM") {
                 exercises.forEachIndexed { i, e ->
                     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -227,9 +289,6 @@ private fun DayCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (edit) IconButton(onClick = { onAlts(e) }) {
-                            Icon(Icons.Outlined.SwapHoriz, contentDescription = "Альтернативы", tint = MaterialTheme.colorScheme.secondary)
-                        }
                         if (edit) IconButton(onClick = { onEdit(e) }) {
                             Icon(Icons.Outlined.Edit, contentDescription = "Изменить", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -237,13 +296,14 @@ private fun DayCard(
                             Icon(Icons.Outlined.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    val next = exercises.getOrNull(i + 1)
-                    if (e.partnerId != null) {
-                        Text("↳ Суперсет · ${exercises.find { it.id == e.partnerId }?.name.orEmpty()}",
-                            color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
-                        if (edit) TextButton(onClick = { onPair(e.copy(partnerId = null)) }) { Text("Разъединить") }
-                    } else if (edit && next != null && next.partnerId == null && exercises.none { it.partnerId == e.id }) {
-                        TextButton(onClick = { onPair(e.copy(partnerId = next.id)) }) { Text("Суперсет со следующим") }
+                    if (edit) TextButton(onClick = { onAlts(e) }) { Text("Альтернативы") }
+                    val first = exercises.find { it.partnerId == e.id }
+                    val partner = first ?: exercises.find { it.id == e.partnerId }
+                    if (partner != null) {
+                        Text("↳ Суперсет · ${partner.name}", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
+                        if (edit) TextButton(onClick = { onUnpair(first?.id ?: e.id) }) { Text("Разъединить") }
+                    } else if (edit && exercises.partnersFor(e.id).isNotEmpty()) {
+                        TextButton(onClick = { onPair(e) }) { Text("Добавить суперсет") }
                     }
                 }
                 if (edit) TextButton(onClick = onAdd) {
@@ -261,12 +321,7 @@ private fun DayCard(
                     Text("Начать тренировку")
                 }
             } else if (day.type == "TENNIS") {
-                Text(
-                    "Теннис 60 минут. Надень Galaxy Watch — сессия, пульс и калории автоматически попадут во вкладку «Часы».",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+                if (!active) Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("Начать теннис") }
             }
         }
     }
@@ -393,7 +448,7 @@ private fun AlternativesDialog(vm: AppViewModel, ex: ExerciseEntity, onDismiss: 
         text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                 Text(
-                    "2–3 упражнения на ту же мышечную группу (${ex.muscleGroup}). Если тренажёр занят — переключаешься одним касанием во время тренировки, план не меняется.",
+                    "Замены на ту же мышечную группу (${ex.muscleGroup}). Если тренажёр занят — переключаешься одним касанием во время тренировки, план не меняется.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -419,7 +474,7 @@ private fun AlternativesDialog(vm: AppViewModel, ex: ExerciseEntity, onDismiss: 
                     }
                 }
                 if (alts.isEmpty()) {
-                    Text("Список пуст — добавь хотя бы две альтернативы.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Замен пока нет.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
@@ -445,7 +500,9 @@ private fun AlternativesDialog(vm: AppViewModel, ex: ExerciseEntity, onDismiss: 
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = name.isNotBlank() && !name.trim().equals(ex.name, true) &&
+                alts.none { it.name.equals(name.trim(), true) } && Fmt.parseKg(step)?.let { it.isFinite() && it >= 0 } == true,
+                onClick = {
                 val n = name.trim()
                 if (n.isNotEmpty()) {
                     scope.launch {

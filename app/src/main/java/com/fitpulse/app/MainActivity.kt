@@ -131,9 +131,12 @@ private fun FitPulseApp(
                     Text("программа · журнал · прогресс", fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = { navController.navigate("watch") { launchSingleTop = true } }) {
+                TextButton(onClick = {
+                    if (current == "watch") navController.popBackStack()
+                    else navController.navigate("watch") { launchSingleTop = true }
+                }) {
                     Icon(Icons.Outlined.Watch, null)
-                    Text("Часы")
+                    Text(if (current == "watch") "Назад" else "Часы")
                 }
             }
         },
@@ -143,7 +146,9 @@ private fun FitPulseApp(
                     NavigationBarItem(
                         selected = current == tab.route,
                         onClick = {
-                            navController.navigate(tab.route) {
+                            // Close the transient screen before Navigation saves a tab stack.
+                            if (current == "watch") navController.popBackStack()
+                            if (navController.currentDestination?.route != tab.route) navController.navigate(tab.route) {
                                 popUpTo(navController.graph.startDestinationId) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true

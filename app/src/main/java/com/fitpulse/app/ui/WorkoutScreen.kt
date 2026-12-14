@@ -74,13 +74,13 @@ private fun StartView(vm: AppViewModel) {
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Лимит 40 минут. Отдых между подходами — до пульса < 120 (обычно 2–4 минуты). Прогрессия: штанга +2,5 кг, гантели +2 кг.",
+                "Зал до 40 минут. Теннис 60 минут. Отдых между подходами — до пульса < 120 (обычно 2–4 минуты). Прогрессия: штанга +2,5 кг, гантели +2 кг.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
             )
         }
-        val today = plan.firstOrNull { it.day.id == todayId }
+        val today = plan.firstOrNull { it.weekday == todayId }
         if (today != null) {
             item {
                 Card(
@@ -109,12 +109,7 @@ private fun StartView(vm: AppViewModel) {
                                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
                                 ) { Text("Начать тренировку") }
                             }
-                            "TENNIS" -> Text(
-                                "Теннис 60 минут — надень Galaxy Watch: сессия, пульс и калории автоматически появятся во вкладке «Часы».",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
+                            "TENNIS" -> Button(onClick = { vm.startWorkout(today.day.id) }) { Text("Начать теннис") }
                             else -> Text(
                                 "По плану отдых. Начать силовую вне плана можно ниже.",
                                 fontSize = 13.sp,
@@ -126,7 +121,7 @@ private fun StartView(vm: AppViewModel) {
                 }
             }
         }
-        items(plan.filter { it.day.type == "GYM" && it.day.id != todayId }, key = { it.day.id }) { d ->
+        items(plan.filter { it.day.type != "REST" && it.weekday != todayId }, key = { it.day.id }) { d ->
             Card(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -137,14 +132,14 @@ private fun StartView(vm: AppViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("${Fmt.dow(d.day.id)} · ${d.day.name}", fontSize = 15.sp)
+                        Text("${Fmt.dow(d.weekday)} · ${d.day.name}", fontSize = 15.sp)
                         Text(
                             d.exercises.joinToString { it.name },
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(enabled = d.exercises.isNotEmpty(), onClick = { vm.startWorkout(d.day.id) }) { Text("Начать") }
+                    TextButton(enabled = d.day.type == "TENNIS" || d.exercises.isNotEmpty(), onClick = { vm.startWorkout(d.day.id) }) { Text(if (d.day.type == "TENNIS") "Начать теннис" else "Начать") }
                 }
             }
         }
@@ -177,9 +172,9 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
                     Text(w.dayName, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     val elapsedMin = ((now - w.startedAt) / 60_000).toInt()
                     Text(
-                        "Прошло $elapsedMin мин из 40${if (elapsedMin > 40) " — лимит превышен" else ""}",
+                        if (w.tennis) "Прошло $elapsedMin мин из 60" else "Прошло $elapsedMin мин из 40${if (elapsedMin > 40) " — лимит превышен" else ""}",
                         fontSize = 12.sp,
-                        color = if (elapsedMin > 40) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (!w.tennis && elapsedMin > 40) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 w.currentHr?.let { hr ->
@@ -197,6 +192,13 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
             }
         }
 
+        if (w.currentHr == null) {
+            val status by vm.watchStatus.collectAsState()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("♥ —  ·  $status", Modifier.weight(1f), fontSize = 12.sp)
+                TextButton(enabled = !w.saving, onClick = vm::reconnectWatch) { Text("Подключить") }
+            }
+        }
         w.beganAt?.let {
             Text("Подход · ${Fmt.min(((now - it).coerceAtLeast(0) / 1000).toInt())}",
                 modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.tertiary)
@@ -213,6 +215,11 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
             Modifier.weight(1f).padding(horizontal = 16.dp),
             state = scroll, contentPadding = PaddingValues(bottom = 8.dp)
         ) {
+            if (w.tennis) item {
+                Text("Время на корте", modifier = Modifier.padding(top = 24.dp))
+                Text(Fmt.min(((now - w.startedAt) / 1000).toInt()), fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                Text("Средний и максимальный пульс появятся в истории после завершения.")
+            }
             itemsIndexed(w.exercises) { i, ex ->
                 w.exercises.find { it.original.id == ex.original.partnerId || it.original.partnerId == ex.original.id }?.let {
                     Text("Суперсет · ${it.name}", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
@@ -326,6 +333,7 @@ private fun ExerciseCard(vm: AppViewModel, ex: AppViewModel.ActiveExercise, inde
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(vertical = 1.dp)
                 )
+                l.avgHr?.let { Text("Средний $it · пик ${l.maxHr} уд/мин", fontSize = 12.sp) }
             }
 
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

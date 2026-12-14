@@ -7,14 +7,15 @@ plugins {
 
 android {
     namespace = "com.fitpulse.app"
+    sourceSets["main"].java.srcDir("../shared/src/main/java")
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.fitpulse.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.1.1"
+        versionCode = 5
+        versionName = "2.2.0"
     }
 
     buildTypes {
@@ -57,6 +58,9 @@ ksp {
 }
 
 dependencies {
+    implementation("com.google.guava:guava:33.3.1-android")
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation("androidx.wear:wear-remote-interactions:1.1.0")
     testImplementation("junit:junit:4.13.2")
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)

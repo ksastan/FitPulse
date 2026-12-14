@@ -180,7 +180,7 @@ private fun ManualCoach(vm: AppViewModel) {
             Text(result.analysis)
             if (result.exercises.isNotEmpty()) {
                 result.exercises.groupBy { it.dayId }.forEach { (day, rows) ->
-                    Text(com.fitpulse.app.Fmt.dow(day), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(com.fitpulse.app.Fmt.dow(vm.settings.schedule().weekday(day)), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     rows.forEach { e ->
                         val pair = e.partnerId?.let { id -> " + " + rows.first { it.id == id }.name }.orEmpty()
                         Text("${e.name}$pair · ${e.setsTarget}×${e.repsMin}–${e.repsMax} · ${e.restSec} с", fontSize = 14.sp)

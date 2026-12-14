@@ -24,6 +24,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.FitPulse">
 
+        <service android:name=".health.PulseListener" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/fitpulse/" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".MainActivity"
             android:exported="true">

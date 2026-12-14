@@ -56,7 +56,7 @@ fun WatchScreen(
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Galaxy Watch 6 → Samsung Health → Health Connect → FitPulse",
+                "Текущий пульс передаёт FitPulse на Wear OS. Установи обе версии из одной сборки. Health Connect дополняет историю.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
@@ -99,7 +99,7 @@ fun WatchScreen(
                         }
                         if (HealthMetric.PULSE in ui.access) {
                             Text(when {
-                                ui.pulse != null -> "Пульс за последние 2 минуты · ${ui.pulse} уд/мин"
+                                ui.pulse != null -> "Health Connect за 2 минуты · ${ui.pulse} уд/мин"
                                 ui.loading -> "Читаю данные…"
                                 else -> "Нет свежего замера за 2 минуты. Проверь синхронизацию Samsung Health."
                             }, fontSize = 13.sp)

@@ -150,8 +150,30 @@ interface ExerciseDao {
     suspend fun deleteAlternative(a: ExerciseAlternativeEntity)
 }
 
+// Буфер активной тренировки. После расчёта итогов сохраняются только агрегаты.
+@Entity(tableName = "live_hr", primaryKeys = ["sessionId", "time"])
+data class LiveHr(val sessionId: Long, val time: Long, val bpm: Int)
+
 @Dao
 interface SessionDao {
+    @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
+    suspend fun addPulse(points: List<LiveHr>)
+
+    @Query("SELECT * FROM live_hr WHERE sessionId=:id AND time>=:start AND time<:end ORDER BY time")
+    suspend fun pulse(id: Long, start: Long, end: Long): List<LiveHr>
+
+    @Query("SELECT * FROM live_hr WHERE sessionId=:id ORDER BY time DESC LIMIT 1")
+    suspend fun latestPulse(id: Long): LiveHr?
+
+    @Query("DELETE FROM live_hr WHERE sessionId=:id")
+    suspend fun clearPulse(id: Long)
+
+    @Query("DELETE FROM set_logs WHERE sessionId=:id")
+    suspend fun removeLogs(id: Long)
+
+    @Query("DELETE FROM workout_sessions WHERE id=:id AND finishedAt IS NOT NULL")
+    suspend fun removeFinished(id: Long)
+
     @Insert
     suspend fun insertSession(s: WorkoutSessionEntity): Long
 
@@ -194,6 +216,7 @@ interface BodyWeightDao {
 
 @Database(
     entities = [
+        LiveHr::class,
         PreviousPlan::class,
         PlanDayEntity::class,
         ExerciseEntity::class,
@@ -202,7 +225,7 @@ interface BodyWeightDao {
         SetLogEntity::class,
         BodyWeightEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class FitPulseDatabase : RoomDatabase() {
@@ -232,6 +255,11 @@ abstract class FitPulseDatabase : RoomDatabase() {
                             for (column in listOf("exerciseId", "beganAt", "restBeforeSec", "avgHr", "maxHr", "samples")) {
                                 db.execSQL("ALTER TABLE set_logs ADD COLUMN $column INTEGER")
                             }
+                        }
+                    })
+                    .addMigrations(object : androidx.room.migration.Migration(2, 3) {
+                        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            db.execSQL("CREATE TABLE live_hr (sessionId INTEGER NOT NULL, time INTEGER NOT NULL, bpm INTEGER NOT NULL, PRIMARY KEY(sessionId, time))")
                         }
                     })
                     .build()

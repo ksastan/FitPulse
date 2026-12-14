@@ -52,7 +52,7 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
     val finished = sessions.filter { it.finishedAt != null }.sortedBy { it.startedAt }
 
     // Объём каждой тренировки (сумма вес × повторения)
-    val volume = finished.takeLast(12).map { s ->
+    val volume = finished.filter { it.dayId != 2L }.takeLast(12).map { s ->
         val v = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toFloat()
         Fmt.dateShort(LocalDate.parse(s.date)) to v
     }
@@ -169,18 +169,17 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
             SectionCard("Пульс в упражнении") {
                 TextButton(onClick = { pickExercise = true }) { Text(name ?: "Выбрать упражнение") }
                 val logs = completed.filter { it.exerciseName == name && it.avgHr != null }
-                val points = finished.takeLast(12).mapNotNull { session ->
+                val points = finished.mapNotNull { session ->
                     val group = logs.filter { it.sessionId == session.id }
                     if (group.isEmpty()) null else {
                         val mean = group.sumOf { it.avgHr!! * (it.samples ?: 1) }.toFloat() /
                             group.sumOf { it.samples ?: 1 }
-                        Fmt.dateShort(LocalDate.parse(session.date)) to mean
+                        Triple(Fmt.dateShort(LocalDate.parse(session.date)), mean, group.maxOf { it.maxHr ?: it.avgHr!! })
                     }
-                }
-                if (points.size > 1) LineChart(points, lineColor = MaterialTheme.colorScheme.tertiary)
-                if (points.isNotEmpty()) {
-                    val peak = logs.filter { it.sessionId == logs.last().sessionId }.maxOf { it.maxHr!! }
-                    Text("Последний замер · в среднем ${points.last().second.toInt()} · пик $peak уд/мин")
+                }.takeLast(12)
+                if (points.size > 1) LineChart(points.map { it.first to it.second }, lineColor = MaterialTheme.colorScheme.tertiary)
+                points.asReversed().forEach { (date, mean, peak) ->
+                    Text("$date · средний ${mean.toInt()} · пик $peak уд/мин", fontSize = 13.sp)
                 }
                 Text("Только во время подходов. Прочерк означает, что измерений нет. После синхронизации Samsung Health можно обновить последние 12 тренировок.", fontSize = 12.sp)
                 TextButton(onClick = vm::refreshPulse) { Text("Обновить пульс с часов") }
@@ -199,7 +198,7 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
                 finished.asReversed().forEach { s ->
                     var expanded by remember(s.id) { mutableStateOf(false) }
                     val vol = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toInt()
-                    val hr = s.avgHr?.let { " · пульс ${s.minHr}/${it}/${s.maxHr}" } ?: ""
+                    val hr = s.avgHr?.let { " · средний $it · пик ${s.maxHr} уд/мин" } ?: ""
                     Column(Modifier.padding(vertical = 6.dp)) {
                         Text(
                             "${Fmt.dateShort(LocalDate.parse(s.date))} · ${if (s.dayId == 4L) "Силовая · Б" else dayNames[s.dayId] ?: "Тренировка"}",
@@ -207,14 +206,16 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            "${s.durationMin} мин · объём $vol кг$hr",
+                            "${s.durationMin} мин" + (if (s.dayId == 2L) "" else " · объём $vol кг") + hr,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        TextButton(onClick = { expanded = !expanded }) {
+                        val sessionLogs = completed.filter { it.sessionId == s.id }
+                        HistoryActions(vm, s, sessionLogs)
+                        if (sessionLogs.isNotEmpty()) TextButton(onClick = { expanded = !expanded }) {
                             Text(if (expanded) "Свернуть" else "Подходы и пульс")
                         }
-                        if (expanded) completed.filter { it.sessionId == s.id }.forEach { log ->
+                        if (expanded) sessionLogs.forEach { log ->
                             Text("${log.exerciseName} · ${Fmt.kg(log.weightKg)} кг × ${log.reps}", fontSize = 14.sp)
                             val pause = log.restBeforeSec?.let { Fmt.min(it) } ?: "—"
                             Text("Пауза до · $pause   Ср/пик · ${log.avgHr ?: "—"}/${log.maxHr ?: "—"}",

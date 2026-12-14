@@ -1,4 +1,4 @@
-"""Run the v1 to v2 SQL against SQLite and compare with Room's generated schema."""
+"""Run the v1 to v3 SQL against SQLite and compare with Room's generated schema."""
 from pathlib import Path
 import re
 import sqlite3
@@ -39,7 +39,7 @@ for sql in re.findall(r'db.execSQL\("(.+)"', src):
     else:
         db.execute(sql)
 
-for table in ['plan_days', 'exercises', 'workout_sessions', 'set_logs', 'previous_plan']:
+for table in ['plan_days', 'exercises', 'workout_sessions', 'set_logs', 'previous_plan', 'live_hr']:
     query = f'PRAGMA table_info({table})'
     expected = ref.execute(query).fetchall()
     assert expected and db.execute(query).fetchall() == expected, table
@@ -48,4 +48,4 @@ assert db.execute('SELECT dayId, date FROM workout_sessions ORDER BY id').fetcha
 assert db.execute('SELECT type FROM plan_days ORDER BY id').fetchall() == [('REST',), ('GYM',)]
 assert db.execute('SELECT dayId FROM exercises').fetchone() == (5,)
 assert db.execute('SELECT weightKg, avgHr FROM set_logs').fetchone() == (45, None)
-print('SQLite migration matches Room v2. History preserved and active day moved.')
+print('SQLite migration matches Room v3. History preserved and active day moved.')

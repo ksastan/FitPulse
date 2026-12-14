@@ -18,6 +18,24 @@ class SettingsStorage(context: Context) {
     val apiKey = MutableStateFlow(prefs.getString(KEY_KEY, "") ?: "")
     val model = MutableStateFlow(prefs.getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL)
 
+    fun regular() = Schedule.parse(prefs.getString("regular", null)) ?: Schedule()
+
+    fun schedule(date: java.time.LocalDate = java.time.LocalDate.now()): Schedule {
+        if (prefs.getString("week", null) == Schedule.week(date).toString()) {
+            Schedule.parse(prefs.getString("once", null))?.let { return it }
+        }
+        return regular()
+    }
+
+    fun move(id: Long, target: Long, weekly: Boolean) {
+        val now = java.time.LocalDate.now()
+        val editor = prefs.edit()
+        val current = schedule(now).move(id, target)
+        if (weekly) editor.putString("regular", regular().move(id, target).order.joinToString(","))
+        editor.putString("week", Schedule.week(now).toString())
+            .putString("once", current.order.joinToString(",")).apply()
+    }
+
     fun setApiUrl(value: String) {
         prefs.edit().putString(KEY_URL, value).apply()
         apiUrl.value = value

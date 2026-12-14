@@ -37,6 +37,7 @@ jobs:
           path: |
             app/build/reports/
             app/build/test-results/
+            wear/build/reports/
       - uses: actions/upload-artifact@v4
         with:
           name: FitPulse-debug
@@ -47,11 +48,39 @@ jobs:
           name: FitPulse-preview
           path: app/build/outputs/apk/preview/app-preview.apk
           if-no-files-found: error
+      - name: Check phone and watch signatures and prepare pairs
+        run: |
+          set -euo pipefail
+          signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          for variant in debug preview release; do
+            mkdir -p "pairs/$variant"
+            for module in app wear; do
+              suffix=""
+              if [ "$variant" = release ]; then suffix="-unsigned"; fi
+              cp "$module/build/outputs/apk/$variant/$module-$variant$suffix.apk" "pairs/$variant/$module.apk"
+            done
+            if [ "$variant" != release ]; then
+              for module in app wear; do
+                "$signer" verify --print-certs "pairs/$variant/$module.apk" | grep 'certificate SHA-256 digest' > "$module.cert"
+              done
+              diff app.cert wear.cert
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitPulse-phone-watch
+          path: pairs/debug/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitPulse-preview-phone-watch
+          path: pairs/preview/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         with:
           name: unsigned
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          path: pairs/release/
           if-no-files-found: error
           retention-days: 1
 
@@ -125,12 +154,16 @@ jobs:
           signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
           "$signer" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out FitPulse.apk app-release-unsigned.apk
+            --out FitPulse.apk app.apk
+          "$signer" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out FitPulse-Wear.apk wear.apk
+          "$signer" verify --verbose FitPulse-Wear.apk
           "$signer" verify --verbose FitPulse.apk
-          sha256sum FitPulse.apk > FitPulse.apk.sha256
+          sha256sum FitPulse.apk FitPulse-Wear.apk > FitPulse.apk.sha256
       - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" FitPulse.apk FitPulse.apk.sha256 \
+          gh release create "$GITHUB_REF_NAME" FitPulse.apk FitPulse-Wear.apk FitPulse.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "FitPulse $GITHUB_REF_NAME"

@@ -2,6 +2,10 @@ package com.fitpulse.app.vm
 
 import android.app.Application
 import androidx.room.withTransaction
+import com.fitpulse.app.data.HistoryEdit
+import com.fitpulse.app.data.partnersFor
+import com.fitpulse.app.health.WatchLink
+import com.fitpulse.link.Reading
 import com.fitpulse.app.data.Training
 import com.fitpulse.app.data.ProgramStore
 import com.fitpulse.app.data.nextInPair
@@ -52,7 +56,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ─────────────────────────── План ───────────────────────────
 
-    data class PlanItem(val day: PlanDayEntity, val exercises: List<ExerciseEntity>)
+    data class PlanItem(val day: PlanDayEntity, val exercises: List<ExerciseEntity>, val weekday: Long)
+
+    fun move(id: Long, target: Long, weekly: Boolean) {
+        if (_workout.value != null) return
+        settings.move(id, target, weekly)
+        refreshPlan()
+    }
+
+    suspend fun pair(id: Long, partner: Long?) {
+        db.withTransaction {
+            if (sessionDao.activeSession() != null) return@withTransaction
+            val row = exerciseDao.byId(id) ?: return@withTransaction
+            val options = exerciseDao.exercisesForDay(row.dayId).partnersFor(id)
+            if (partner == null || options.any { it.id == partner }) {
+                exerciseDao.updateExercise(row.copy(partnerId = partner))
+            }
+        }
+        refreshPlanSuspend()
+    }
 
     private val _plan = MutableStateFlow<List<PlanItem>>(emptyList())
     val plan: StateFlow<List<PlanItem>> = _plan.asStateFlow()
@@ -74,7 +96,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refreshPlanSuspend() {
         db.withTransaction { SeedData.seedIfEmpty(exerciseDao) }
-        _plan.value = exerciseDao.allDays().map { PlanItem(it, exerciseDao.exercisesForDay(it.id)) }
+        val schedule = settings.schedule()
+        _plan.value = exerciseDao.allDays().map {
+            PlanItem(it, exerciseDao.exercisesForDay(it.id), schedule.weekday(it.id))
+        }.sortedBy { it.weekday }
     }
 
     suspend fun alternativesFor(exerciseId: Long): List<ExerciseAlternativeEntity> =
@@ -154,6 +179,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dayName: String,
         val startedAt: Long,
         val exercises: List<ActiveExercise>,
+        val tennis: Boolean,
         val currentHr: Int? = null,
         val resting: Boolean = false,
         val restSecondsElapsed: Int = 0,
@@ -184,13 +210,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val session = db.withTransaction {
                 sessionDao.activeSession()?.let { return@withTransaction it }
-                if (exerciseDao.exercisesForDay(dayId).isEmpty()) return@withTransaction null
+                if (exerciseDao.dayById(dayId)?.type != "TENNIS" && exerciseDao.exercisesForDay(dayId).isEmpty()) return@withTransaction null
                 val id = sessionDao.insertSession(WorkoutSessionEntity(dayId = dayId,
                     date = LocalDate.now().toString(), startedAt = System.currentTimeMillis()))
                 sessionDao.byId(id)
             } ?: return@launch
-            if (_workout.value == null) _workout.value = buildWorkout(session)
+            if (_workout.value == null) {
+                _workout.value = buildWorkout(session)
+                reconnectWatch()
+            }
         }
+    }
+
+    val watchStatus = WatchLink.status.asStateFlow()
+    fun reconnectWatch() {
+        if (_workout.value != null) WatchLink.open(getApplication())
     }
 
     private suspend fun buildWorkout(session: WorkoutSessionEntity): WorkoutState? {
@@ -242,7 +276,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        return WorkoutState(sessionId = session.id, dayName = day.name, startedAt = session.startedAt, exercises = finalExercises)
+        return WorkoutState(sessionId = session.id, dayName = day.name, startedAt = session.startedAt, exercises = finalExercises, tennis = day.type == "TENNIS")
     }
 
     /** Подходы последней тренировки для имени упражнения. */
@@ -278,8 +312,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             restBeforeSec = previous?.let { ((start - it).coerceAtLeast(0) / 1000).toInt() })
         _workout.value = w.copy(saving = true)
         viewModelScope.launch {
-            val id = sessionDao.insertSetLog(log)
-            val updated = ex.copy(logs = ex.logs + log.copy(id = id))
+            val measured = log.withPulse(sessionDao.pulse(w.sessionId, start, end).map {
+                Instant.ofEpochMilli(it.time) to it.bpm
+            })
+            val id = sessionDao.insertSetLog(measured)
+            val updated = ex.copy(logs = ex.logs + measured.copy(id = id))
             val partner = w.exercises.indexOfFirst { it.original.id == ex.original.partnerId }
             val next = partner.takeIf { it >= 0 && nextInPair(updated.logs.size,
                 w.exercises[it].logs.size, w.exercises[it].setsTarget) }
@@ -342,12 +379,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _workout.value = w.copy(saving = true)
         viewModelScope.launch {
             val end = System.currentTimeMillis()
-            val session = sessionDao.byId(w.sessionId) ?: return@launch
-            val done = session.copy(finishedAt = end, durationMin = ((end - w.startedAt) / 60000).toInt())
-            sessionDao.updateSession(done)
+            WatchLink.stop(getApplication(), w.startedAt)
+            if (sessionDao.latestPulse(w.sessionId) != null) delay(1500)
+            val finished = db.withTransaction {
+                val session = sessionDao.byId(w.sessionId) ?: return@withTransaction null
+                val points = sessionDao.pulse(w.sessionId, w.startedAt, end).map { Instant.ofEpochMilli(it.time) to it.bpm }
+                val done = session.copy(finishedAt = end, durationMin = ((end - w.startedAt) / 60000).toInt())
+                val result = savePulse(done, points)
+                sessionDao.clearPulse(w.sessionId)
+                result
+            }
             _workout.value = null
-            syncPulse(done)
+            if (finished != null && finished.avgHr == null) syncPulse(finished)
         }
+    }
+
+    private suspend fun savePulse(session: WorkoutSessionEntity, points: List<Pair<Instant, Int>>): WorkoutSessionEntity {
+        val bpm = points.map { it.second }
+        val result = if (bpm.isEmpty() || session.avgHr != null) session else
+            session.copy(minHr = bpm.min(), avgHr = bpm.average().toInt(), maxHr = bpm.max())
+        val logs = sessionDao.logsForSession(session.id)
+        sessionDao.updateLogs(logs.map { if (session.finishedAt != null && session.avgHr != null && it.avgHr != null) it else it.withPulse(points) })
+        sessionDao.updateSession(result)
+        return result
     }
 
     private suspend fun syncPulse(session: WorkoutSessionEntity): Boolean {
@@ -355,13 +409,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!health.isAvailable()) return false
         val points = health.hrSamples(Instant.ofEpochMilli(session.startedAt), Instant.ofEpochMilli(end))
         if (points.isEmpty()) return false
-        val bpm = points.map { it.second }
-        db.withTransaction {
-            val logs = sessionDao.logsForSession(session.id)
-            sessionDao.updateLogs(logs.map { it.withPulse(points) })
-            sessionDao.updateSession(session.copy(minHr = bpm.min(), avgHr = bpm.average().toInt(), maxHr = bpm.max()))
+        return db.withTransaction {
+            if (sessionDao.byId(session.id) != session) return@withTransaction false
+            savePulse(session, points)
+            true
         }
-        return true
     }
 
     val syncMessage = MutableStateFlow("")
@@ -377,24 +429,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startTicker() {
         viewModelScope.launch {
-            var tick = 0
+            var date = LocalDate.now()
             while (true) {
                 delay(1000)
-                val w = _workout.value ?: continue
-                if (w.resting && w.restStarted != null) {
-                    _workout.value = w.copy(restSecondsElapsed =
-                        ((System.currentTimeMillis() - w.restStarted) / 1000).toInt().coerceAtLeast(0))
+                if (date != LocalDate.now()) {
+                    date = LocalDate.now()
+                    refreshPlan()
                 }
-                if (++tick % 15 != 0 || !health.isAvailable()) continue
-                val now = Instant.now()
-                val sample = health.hrSamples(now.minusSeconds(120), now).maxByOrNull { it.first }
-                val live = _workout.value ?: continue
-                if (live.sessionId != w.sessionId) continue
-                val hr = sample?.takeIf {
-                    it.first.toEpochMilli() >= (live.beganAt ?: live.restStarted ?: live.startedAt)
-                }?.second
-                _workout.value = live.copy(currentHr = hr,
-                    resting = live.resting && (hr == null || hr >= live.restHrTarget))
+                val id = _workout.value?.sessionId ?: continue
+                val point = sessionDao.latestPulse(id)
+                val w = _workout.value?.takeIf { it.sessionId == id && !it.saving } ?: continue
+                val now = System.currentTimeMillis()
+                val hr = point?.let { Reading(it.time, it.bpm).current(now, w.beganAt ?: w.restStarted ?: w.startedAt) }
+                _workout.value = w.copy(currentHr = hr,
+                    restSecondsElapsed = if (w.resting && w.restStarted != null)
+                        ((now - w.restStarted) / 1000).toInt().coerceAtLeast(0) else w.restSecondsElapsed,
+                    resting = w.resting && (hr == null || hr >= w.restHrTarget))
+            }
+        }
+    }
+
+    fun deleteHistory(id: Long) {
+        viewModelScope.launch {
+            db.withTransaction {
+                if (sessionDao.byId(id)?.finishedAt == null) return@withTransaction
+                sessionDao.removeLogs(id)
+                sessionDao.clearPulse(id)
+                sessionDao.removeFinished(id)
+            }
+        }
+    }
+
+    fun saveHistory(edit: HistoryEdit) {
+        viewModelScope.launch {
+            db.withTransaction {
+                val old = sessionDao.byId(edit.session.id) ?: return@withTransaction
+                if (old.finishedAt == null) return@withTransaction
+                val logs = sessionDao.logsForSession(old.id).associateBy { it.id }
+                sessionDao.updateSession(edit.session.copy(minHr = old.minHr, avgHr = old.avgHr, maxHr = old.maxHr))
+                sessionDao.updateLogs(edit.logs.map { row ->
+                    val original = logs.getValue(row.id)
+                    row.copy(avgHr = original.avgHr, maxHr = original.maxHr, samples = original.samples)
+                })
             }
         }
     }
