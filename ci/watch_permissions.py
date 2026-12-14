@@ -9,6 +9,11 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=30)
 
 
+def click_node(node):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node["bounds"]))
+    adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+
+
 def tap(package, label, scroll=False):
     nodes = []
     for _ in range(8):
@@ -18,10 +23,16 @@ def tap(package, label, scroll=False):
             continue
         xml = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/fitpulse.xml"))
         nodes = [node.attrib for node in xml.iter("node") if node.get("text")]
+        # A cold API 35 image can put a system launcher ANR above the already running activity.
+        # Never dismiss an error dialog for FitPulse or Health Connect.
+        if any(node["text"] == "Pixel Launcher isn't responding" for node in nodes):
+            print("Waiting for Pixel Launcher on fresh emulator", flush=True)
+            click_node(next(node for node in nodes if node["text"] == "Wait"))
+            time.sleep(2)
+            continue
         for node in nodes:
             if node["package"] == package and node["text"] == label and node["enabled"] == "true":
-                x1, y1, x2, y2 = map(int, re.findall(r"\d+", node["bounds"]))
-                adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+                click_node(node)
                 print("Tapped", label, flush=True)
                 return
         if scroll:
@@ -41,10 +52,10 @@ def expect_health_screen():
     raise AssertionError(f"Health Connect did not open: {focus}")
 
 
-for variant, package in [("debug", "com.fitpulse.app"), ("preview", "com.fitpulse.app.preview")]:
+def check_ui(variant, package):
     print("Checking", package, flush=True)
     adb("install", f"app/build/outputs/apk/{variant}/app-{variant}.apk")
-    adb("shell", "am", "start", "-W", "-n", package + "/com.fitpulse.app.MainActivity")
+    print(adb("shell", "am", "start", "-W", "-n", package + "/com.fitpulse.app.MainActivity"), flush=True)
     # Reopen the original tab after leaving the transient watch screen via another tab.
     tap(package, "Тренировка")
     tap(package, "Часы")
@@ -81,14 +92,24 @@ for variant, package in [("debug", "com.fitpulse.app"), ("preview", "com.fitpuls
     expect_health_screen()
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
 
-# Only grant permissions on the temporary CI emulator, after testing the user-facing dialogs.
-for permission in ["READ_EXERCISE", "READ_HEART_RATE", "WRITE_EXERCISE", "WRITE_HEART_RATE"]:
-    adb("shell", "pm", "grant", "com.fitpulse.app", "android.permission.health." + permission)
-adb("install", "test-apk/app-debug-androidTest.apk")
-result = subprocess.check_output([
-    "adb", "shell", "am", "instrument", "-w",
-    "com.fitpulse.app.test/androidx.test.runner.AndroidJUnitRunner"
-], text=True, timeout=120)
-print(result, flush=True)
-if "OK (1 test)" not in result:
-    raise AssertionError("Health Connect round trip did not pass")
+def check_health_provider():
+    # Only grant permissions on the temporary CI emulator, after testing the user-facing dialogs.
+    for permission in ["READ_EXERCISE", "READ_HEART_RATE", "WRITE_EXERCISE", "WRITE_HEART_RATE"]:
+        adb("shell", "pm", "grant", "com.fitpulse.app", "android.permission.health." + permission)
+    adb("install", "test-apk/app-debug-androidTest.apk")
+    result = subprocess.check_output([
+        "adb", "shell", "am", "instrument", "-w",
+        "com.fitpulse.app.test/androidx.test.runner.AndroidJUnitRunner"
+    ], text=True, timeout=120)
+    print(result, flush=True)
+    if "OK (1 test)" not in result:
+        raise AssertionError("Health Connect round trip did not pass")
+
+
+# Give the system launcher time to finish first-boot setup before installing the app.
+time.sleep(15)
+try:
+    check_ui("debug", "com.fitpulse.app")
+    check_ui("preview", "com.fitpulse.app.preview")
+finally:
+    check_health_provider()
