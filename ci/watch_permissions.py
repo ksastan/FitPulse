@@ -14,21 +14,26 @@ def click_node(node):
     adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
 
 
+def visible_nodes():
+    dump = adb("shell", "uiautomator", "dump", "/sdcard/fitpulse.xml")
+    if "dumped" not in dump:
+        time.sleep(1)
+        return []
+    xml = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/fitpulse.xml"))
+    nodes = [node.attrib for node in xml.iter("node") if node.get("text")]
+    # Only the cold emulator launcher can be dismissed. Never hide an app or provider failure.
+    if any(node["text"] == "Pixel Launcher isn't responding" for node in nodes):
+        print("Waiting for Pixel Launcher on fresh emulator", flush=True)
+        click_node(next(node for node in nodes if node["text"] == "Wait"))
+        time.sleep(2)
+        return []
+    return nodes
+
+
 def tap(package, label, scroll=False):
-    nodes = []
-    for _ in range(8):
-        dump = adb("shell", "uiautomator", "dump", "/sdcard/fitpulse.xml")
-        if "dumped" not in dump:
-            time.sleep(1)
-            continue
-        xml = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/fitpulse.xml"))
-        nodes = [node.attrib for node in xml.iter("node") if node.get("text")]
-        # A cold API 35 image can put a system launcher ANR above the already running activity.
-        # Never dismiss an error dialog for FitPulse or Health Connect.
-        if any(node["text"] == "Pixel Launcher isn't responding" for node in nodes):
-            print("Waiting for Pixel Launcher on fresh emulator", flush=True)
-            click_node(next(node for node in nodes if node["text"] == "Wait"))
-            time.sleep(2)
+    for _ in range(12):
+        nodes = visible_nodes()
+        if not nodes:
             continue
         for node in nodes:
             if node["package"] == package and node["text"] == label and node["enabled"] == "true":
@@ -41,15 +46,23 @@ def tap(package, label, scroll=False):
     raise AssertionError((label, [node["text"] for node in nodes]))
 
 
-def expect_health_screen():
-    for _ in range(25):
-        focus = [line for line in adb("shell", "dumpsys", "window").splitlines()
-                 if "mCurrentFocus" in line or "mFocusedApp" in line]
-        if any("healthconnect" in line.lower() for line in focus):
-            print("Health Connect opened:", focus, flush=True)
+def check_health_screen(package, go_back=True):
+    # PermissionsActivity may redirect to onboarding while mCurrentFocus is still null.
+    # Wait for the provider's actual UI. Confirm FitPulse is visible again before the next tap.
+    opened = False
+    for _ in range(14):
+        nodes = visible_nodes()
+        packages = {node["package"] for node in nodes}
+        if any(name.endswith(".healthconnect.controller") for name in packages):
+            print("Health Connect opened:", packages, flush=True)
+            if not go_back:
+                return
+            opened = True
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        elif opened and package in packages:
             return
         time.sleep(0.5)
-    raise AssertionError(f"Health Connect did not open: {focus}")
+    raise AssertionError(f"Health Connect navigation failed: opened={opened}, visible={packages}")
 
 
 def check_ui(variant, package):
@@ -94,15 +107,13 @@ def check_ui(variant, package):
     tap(package, "Свернуть")
     tap(package, "Часы")
     tap(package, "Разрешить доступ")
-    expect_health_screen()
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    check_health_screen(package)
     tap(package, "Разрешить запись", scroll=True)
-    expect_health_screen()
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    check_health_screen(package)
     time.sleep(0.5)
     adb("shell", "input", "swipe", "500", "700", "500", "1900", "250")
     tap(package, "Настройки Health Connect")
-    expect_health_screen()
+    check_health_screen(package, go_back=False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
 
 def check_health_provider():
