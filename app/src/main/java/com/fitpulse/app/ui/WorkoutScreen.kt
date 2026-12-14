@@ -1,5 +1,10 @@
 package com.fitpulse.app.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+
+import com.fitpulse.app.data.isCardio
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -109,13 +114,13 @@ private fun StartView(vm: AppViewModel) {
                                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
                                 ) { Text("Начать тренировку") }
                             }
-                            "TENNIS" -> Button(onClick = { vm.startWorkout(today.day.id) }) { Text("Начать теннис") }
-                            else -> Text(
-                                "По плану отдых. Начать силовую вне плана можно ниже.",
+                            "REST" -> Text(
+                                "По плану отдых. Начать занятие вне плана можно ниже.",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp)
                             )
+                            else -> CardioButton(today.day) { vm.startWorkout(today.day.id, it) }
                         }
                     }
                 }
@@ -139,7 +144,8 @@ private fun StartView(vm: AppViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(enabled = d.day.type == "TENNIS" || d.exercises.isNotEmpty(), onClick = { vm.startWorkout(d.day.id) }) { Text(if (d.day.type == "TENNIS") "Начать теннис" else "Начать") }
+                    if (d.day.isCardio) CardioButton(d.day) { vm.startWorkout(d.day.id, it) }
+                    else TextButton(enabled = d.exercises.isNotEmpty(), onClick = { vm.startWorkout(d.day.id) }) { Text("Начать") }
                 }
             }
         }
@@ -148,8 +154,8 @@ private fun StartView(vm: AppViewModel) {
 
 private fun accent(type: String) = when (type) {
     "GYM" -> DayColors.gym
-    "TENNIS" -> DayColors.tennis
-    else -> DayColors.rest
+    "REST" -> DayColors.rest
+    else -> DayColors.cardio
 }
 
 // ─────────────────────── Активная тренировка ───────────────────────
@@ -215,8 +221,8 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
             Modifier.weight(1f).padding(horizontal = 16.dp),
             state = scroll, contentPadding = PaddingValues(bottom = 8.dp)
         ) {
-            if (w.tennis) item {
-                Text("Время на корте", modifier = Modifier.padding(top = 24.dp))
+            if (w.sport.cardio) item {
+                Text("Время тренировки", modifier = Modifier.padding(top = 24.dp))
                 Text(Fmt.min(((now - w.startedAt) / 1000).toInt()), fontSize = 40.sp, fontWeight = FontWeight.Bold)
                 Text("Средний и максимальный пульс появятся в истории после завершения.")
             }
@@ -255,13 +261,20 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
     }
 
     if (confirmFinish) {
+        val feedback = remember { Feedback() }
+        val stoppedAt = remember { System.currentTimeMillis() }
         AlertDialog(
             onDismissRequest = { confirmFinish = false },
             title = { Text("Завершить тренировку?") },
-            text = { Text("Итоги (пульс, длительность) сохранятся и попадут во вкладку «Прогресс».") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Длительность и доступный пульс сохранятся в истории.")
+                    if (w.sport.cardio) CardioFields(feedback)
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.finishWorkout()
+                    vm.finishWorkout(stoppedAt, feedback.effort, feedback.note)
                     confirmFinish = false
                 }) { Text("Завершить") }
             },

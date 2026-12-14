@@ -1,5 +1,8 @@
 package com.fitpulse.app.ui
 
+import com.fitpulse.app.data.isCardio
+import com.fitpulse.link.Sport
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -154,7 +157,7 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
             )
             Text(
                 plan.filter { it.day.type != "REST" }.joinToString("   ·   ") {
-                    Fmt.dow(it.weekday) + if (it.day.type == "GYM") " зал" else " теннис"
+                    Fmt.dow(it.weekday) + if (it.day.type == "GYM") " зал" else " ${Sport.from(it.day.type)?.title}"
                 },
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -186,7 +189,7 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
                 onDelete = { deleting = it },
                 onAdd = { addDayId = item.day.id },
                 onStart = {
-                    vm.startWorkout(item.day.id)
+                    vm.startWorkout(item.day.id, it)
                     onStartWorkout()
                 }
             )
@@ -242,12 +245,12 @@ private fun DayCard(
     onAlts: (ExerciseEntity) -> Unit,
     onDelete: (ExerciseEntity) -> Unit,
     onAdd: () -> Unit,
-    onStart: () -> Unit
+    onStart: (Sport?) -> Unit
 ) {
     val accent = when (day.type) {
         "GYM" -> DayColors.gym
-        "TENNIS" -> DayColors.tennis
-        else -> DayColors.rest
+        "REST" -> DayColors.rest
+        else -> DayColors.cardio
     }
     val isToday = java.time.LocalDate.now().dayOfWeek.value.toLong() == weekday
 
@@ -321,7 +324,7 @@ private fun DayCard(
                     Text("Добавить упражнение")
                 }
                 if (!active && exercises.isNotEmpty()) Button(
-                    onClick = onStart,
+                    onClick = { onStart(null) },
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accent)
                 ) {
@@ -329,8 +332,8 @@ private fun DayCard(
                     Spacer(Modifier.width(4.dp))
                     Text("Начать тренировку")
                 }
-            } else if (day.type == "TENNIS") {
-                if (!active) Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("Начать теннис") }
+            } else if (day.isCardio) {
+                if (!active) CardioButton(day) { onStart(it) }
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.fitpulse.watch
 
+import com.fitpulse.link.Sport
+
 import android.app.*
 import android.content.Intent
 import android.os.SystemClock
@@ -46,7 +48,7 @@ class TrainingService : Service(), ExerciseUpdateCallback, MessageClient.OnMessa
         val open = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         startForeground(1, Notification.Builder(this, channel)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(if (command.tennis) "Теннис" else "Силовая")
+            .setContentTitle(command.sport.title)
             .setContentText("FitPulse · открыть и остановить")
             .setContentIntent(open).setOngoing(true).build())
         running = command
@@ -65,8 +67,16 @@ class TrainingService : Service(), ExerciseUpdateCallback, MessageClient.OnMessa
     @android.annotation.SuppressLint("RestrictedApi")
     private suspend fun begin(command: Command) {
         val caps = client.getCapabilities()
-        val preferred = if (command.tennis) listOf(ExerciseType.TENNIS)
-            else listOf(ExerciseType.STRENGTH_TRAINING, ExerciseType.WEIGHTLIFTING)
+        val preferred = when (command.sport) {
+            Sport.GYM -> listOf(ExerciseType.STRENGTH_TRAINING, ExerciseType.WEIGHTLIFTING)
+            Sport.TENNIS -> listOf(ExerciseType.TENNIS)
+            Sport.SQUASH -> listOf(ExerciseType.SQUASH)
+            Sport.VOLLEYBALL -> listOf(ExerciseType.VOLLEYBALL)
+            Sport.RUNNING -> listOf(ExerciseType.RUNNING)
+            Sport.BIKING -> listOf(ExerciseType.BIKING)
+            Sport.WALKING -> listOf(ExerciseType.WALKING)
+            Sport.CARDIO -> emptyList()
+        }
         val type = (preferred + ExerciseType.WORKOUT).firstOrNull {
             it in caps.supportedExerciseTypes &&
                 DataType.HEART_RATE_BPM in caps.getExerciseTypeCapabilities(it).supportedDataTypes

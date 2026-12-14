@@ -1,5 +1,9 @@
 package com.fitpulse.app
 
+import com.fitpulse.app.health.HealthAccess
+import com.fitpulse.app.health.HealthMetric
+import com.fitpulse.app.health.activitySummary
+
 import android.content.Intent
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -43,6 +47,18 @@ class HealthRoundTripTest {
                     timeRangeFilter = time)).records.single { it.metadata.clientRecordId == "fitpulse-$key-session" }
                 assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_TENNIS, workout.exerciseType)
                 assertEquals(60000L, workout.endTime.toEpochMilli() - workout.startTime.toEpochMilli())
+                val access = HealthAccess(manager.grantedPermissions())
+                assertTrue(manager.exerciseSessions(30, HealthAccess()).isEmpty())
+                val read = manager.exerciseSessions(30, access).single { it.clientId == "fitpulse-$key-session" }
+                assertEquals(context.packageName, read.origin)
+                assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_TENNIS, read.exerciseType)
+                assertEquals(135, read.avgHr)
+                assertEquals(153, read.maxHr)
+                assertEquals(1, activitySummary(listOf(session), listOf(read), 7).entries.size)
+                val onlyExercise = HealthAccess(setOf(HealthMetric.EXERCISE.permission))
+                val withoutPulse = manager.exerciseSessions(30, onlyExercise).single { it.clientId == read.clientId }
+                assertNull(withoutPulse.avgHr)
+                assertEquals(1, activitySummary(emptyList(), listOf(withoutPulse), 7).minutes)
                 val heart = client.readRecords(ReadRecordsRequest(HeartRateRecord::class,
                     timeRangeFilter = time)).records.single { it.metadata.clientRecordId == "fitpulse-$key-hr-0" }
                 assertEquals(points.map { it.time }, heart.samples.map { it.time.toEpochMilli() }.sorted())

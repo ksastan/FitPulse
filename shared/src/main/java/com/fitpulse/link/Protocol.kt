@@ -33,18 +33,32 @@ data class Reading(val time: Long, val bpm: Int) {
         bpm.takeIf { time >= since && now - time in 0..10_000 }
 }
 
-data class Command(val session: Long, val tennis: Boolean) {
-    fun encode() = "$session/${if (tennis) "tennis" else "strength"}".toByteArray()
+enum class Sport(val title: String, val wire: String) {
+    GYM("Силовая", "strength"),
+    TENNIS("Теннис", "tennis"),
+    SQUASH("Сквош", "squash"),
+    VOLLEYBALL("Волейбол", "volleyball"),
+    RUNNING("Бег", "running"),
+    BIKING("Велосипед", "cycling"),
+    WALKING("Ходьба", "walking"),
+    CARDIO("Другое кардио", "cardio");
+
+    val cardio get() = this != GYM
+
+    companion object {
+        val cardioTypes = entries.filter { it.cardio }
+        fun from(code: String?) = entries.firstOrNull { it.name == code }
+    }
+}
+
+data class Command(val session: Long, val sport: Sport) {
+    fun encode() = "$session/${sport.wire}".toByteArray()
 
     companion object {
         fun parse(bytes: ByteArray): Command? {
             val text = bytes.decodeToString()
             val id = text.substringBefore('/').toLongOrNull()?.takeIf { it > 0 } ?: return null
-            return when (text.substringAfter('/')) {
-                "tennis" -> Command(id, true)
-                "strength" -> Command(id, false)
-                else -> null
-            }
+            return Sport.entries.firstOrNull { it.wire == text.substringAfter('/') }?.let { Command(id, it) }
         }
     }
 }

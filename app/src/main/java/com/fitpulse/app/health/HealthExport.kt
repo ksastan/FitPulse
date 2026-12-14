@@ -1,6 +1,6 @@
 package com.fitpulse.app.health
 
-import com.fitpulse.app.data.isTennis
+import com.fitpulse.app.data.activitySport
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
@@ -39,7 +39,7 @@ object HealthExport {
         val start = Instant.ofEpochMilli(session.startedAt)
         val finish = requireNotNull(session.finishedAt)
         val end = Instant.ofEpochMilli(finish)
-        val tennis = session.isTennis
+        val sport = session.activitySport
         val samples = points.asSequence().filter {
             it.sessionId == session.id && it.time in session.startedAt until finish && it.bpm in 1..300
         }.distinctBy { it.time }.sortedBy { it.time }.map {
@@ -54,9 +54,8 @@ object HealthExport {
             add(ExerciseSessionRecord(
                 startTime = start, startZoneOffset = zone.rules.getOffset(start),
                 endTime = end, endZoneOffset = zone.rules.getOffset(end),
-                exerciseType = if (tennis) ExerciseSessionRecord.EXERCISE_TYPE_TENNIS
-                    else ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
-                title = if (tennis) "Теннис · FitPulse" else "Силовая тренировка · FitPulse",
+                exerciseType = sport.healthType,
+                title = "${sport.title} · FitPulse",
                 metadata = metadata("session", Device.TYPE_PHONE)
             ))
             // Bound individual series and keep their time ranges disjoint across retries.

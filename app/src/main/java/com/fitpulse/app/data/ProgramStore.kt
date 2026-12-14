@@ -1,5 +1,7 @@
 package com.fitpulse.app.data
 
+import com.fitpulse.link.Sport
+
 import androidx.room.withTransaction
 import com.google.gson.Gson
 
@@ -20,8 +22,8 @@ data class ProgramDraft(val days: List<PlanDayEntity>, val rows: List<ExerciseEn
         if (type == day.type) return this
         return change(when (type) {
             "GYM" -> PlanDayEntity(day.id, type, "Силовая", 40)
-            "TENNIS" -> PlanDayEntity(day.id, type, "Теннис", 60)
-            else -> PlanDayEntity(day.id, "REST", "Отдых", 0)
+            "REST" -> PlanDayEntity(day.id, "REST", "Отдых", 0)
+            else -> PlanDayEntity(day.id, type, Sport.from(type)?.title ?: return this, 60)
         })
     }
 
@@ -46,7 +48,7 @@ data class ProgramDraft(val days: List<PlanDayEntity>, val rows: List<ExerciseEn
         val paired = mutableSetOf<Long>()
         return days.all { day ->
             val list = forDay(day.id)
-            day.name.isNotBlank() && day.type in setOf("REST", "TENNIS", "GYM") &&
+            day.name.isNotBlank() && (day.type == "REST" || Sport.from(day.type) != null) &&
                 (day.type == "REST" || day.durationMin in 5..240) &&
                 (day.type != "GYM" || (list.isNotEmpty() && list.all { row ->
                     row.name.isNotBlank() && row.setsTarget > 0 && row.repsMin in 1..row.repsMax &&

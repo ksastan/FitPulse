@@ -1,6 +1,8 @@
 package com.fitpulse.app.ui
 
-import com.fitpulse.app.data.isTennis
+import com.fitpulse.app.data.activitySport
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -42,6 +44,7 @@ import java.time.ZoneId
 @Composable
 fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
     val sessions by vm.sessions.collectAsState()
+    if (!history) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshHealth() }
     val allLogs by vm.allLogs.collectAsState()
     val bodyWeight by vm.bodyWeight.collectAsState()
     val plan by vm.plan.collectAsState()
@@ -53,7 +56,7 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
     val finished = sessions.filter { it.finishedAt != null }.sortedBy { it.startedAt }
 
     // Объём каждой тренировки (сумма вес × повторения)
-    val volume = finished.filter { !it.isTennis }.takeLast(12).map { s ->
+    val volume = finished.filter { !it.activitySport.cardio }.takeLast(12).map { s ->
         val v = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toFloat()
         Fmt.dateShort(LocalDate.parse(s.date)) to v
     }
@@ -91,13 +94,17 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                if (history) "Подходы, интервалы отдыха и пульс" else "Объём, расчётный максимум, вес тела и пульс",
+                if (history) "Подходы, интервалы отдыха и пульс" else "Активность, силовые показатели и пульс",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
             )
         }
 
+        if (!history) item {
+            val health by vm.healthUi.collectAsState()
+            ActivityCard(finished, health, vm::refreshHealth)
+        }
         if (!history) item {
             SectionCard("Вес тела") {
                 if (weightPoints.size >= 2) {
@@ -129,10 +136,10 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
         }
 
         if (!history) item {
-            SectionCard("Объём тренировок, кг (вес × повторения)") {
+            SectionCard("Объём силовых, кг (вес × повторения)") {
                 if (volume.isEmpty()) {
                     Text(
-                        "Ещё нет завершённых тренировок.",
+                        "Ещё нет завершённых силовых тренировок.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -207,10 +214,12 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            "${s.durationMin} мин" + (if (s.isTennis) "" else " · объём $vol кг") + hr,
+                            "${s.durationMin} мин" + (if (s.activitySport.cardio) "" else " · объём $vol кг") + hr,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        s.effort?.let { Text("Нагрузка $it из 10", fontSize = 13.sp) }
+                        s.gameNote?.let { Text(it, fontSize = 13.sp) }
                         val sessionLogs = completed.filter { it.sessionId == s.id }
                         HistoryActions(vm, s, sessionLogs)
                         if (sessionLogs.isNotEmpty()) TextButton(onClick = { expanded = !expanded }) {

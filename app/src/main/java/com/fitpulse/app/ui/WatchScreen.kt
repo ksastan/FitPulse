@@ -163,9 +163,10 @@ fun WatchScreen(
             }
             if (HealthMetric.EXERCISE in ui.access) item {
                 SectionCard("Тренировки в Health Connect (30 дней)") {
-                    if (ui.workouts.isEmpty()) {
+                    if (ui.workoutsFailed) Text("Не удалось прочитать занятия. Повтори обновление.")
+                    else if (ui.workouts.isEmpty()) {
                         Text(
-                            "Нет записанных сессий. Запусти «Силовая тренировка» или «Теннис» на часах — запись появится здесь.",
+                            "Нет записанных сессий. Запусти силовую или кардио на часах — запись появится здесь.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

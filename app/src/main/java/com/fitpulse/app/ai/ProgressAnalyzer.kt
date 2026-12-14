@@ -1,13 +1,15 @@
 package com.fitpulse.app.ai
 
-import com.fitpulse.app.data.isTennis
+import com.fitpulse.app.data.activitySport
 import com.fitpulse.app.data.BodyWeightDao
 import com.fitpulse.app.data.ExerciseDao
 import com.fitpulse.app.data.SessionDao
 import com.fitpulse.app.data.SettingsStorage
 import com.fitpulse.app.health.HealthConnectManager
 import kotlinx.coroutines.flow.first
-import java.time.Duration
+import com.fitpulse.app.health.HealthAccess
+import com.fitpulse.app.health.HealthMetric
+import com.fitpulse.app.health.activitySummary
 import java.util.Locale
 
 /**
@@ -78,7 +80,7 @@ class ProgressAnalyzer(
         if (sessions.isEmpty()) {
             appendLine("• Пока нет завершённых тренировок — начни первую во вкладке «Тренировка».")
         }
-        sessions.firstOrNull { !it.isTennis }?.let { s ->
+        sessions.firstOrNull { !it.activitySport.cardio }?.let { s ->
             val limit = gymDays.firstOrNull { it.id == s.dayId }?.durationMin
             if (limit != null && s.durationMin > limit) {
                 appendLine("• Последняя тренировка длилась ${s.durationMin} мин — дольше плана ($limit мин), пересмотри число подходов.")
@@ -121,11 +123,12 @@ class ProgressAnalyzer(
             }
         }
         appendLine()
-        val sessions = sessionDao.finishedFlow().first().take(6)
-        if (sessions.isEmpty()) appendLine("Завершённых тренировок пока нет.")
+        val allSessions = sessionDao.finishedFlow().first()
+        val sessions = allSessions.take(6)
+        if (sessions.isEmpty()) appendLine("В FitPulse пока нет завершённых тренировок.")
         sessions.sortedBy { it.startedAt }.forEach { s ->
             val hr = s.avgHr?.let { ", пульс ${s.minHr}/${it}/${s.maxHr} (мин/ср/макс)" } ?: ""
-            appendLine("ТРЕНИРОВКА ${if (s.isTennis) "теннис" else "силовая"} ${s.date}, длительность ${s.durationMin} мин$hr")
+            appendLine("ТРЕНИРОВКА ${s.activitySport.title} ${s.date}, длительность ${s.durationMin} мин$hr" + (s.effort?.let { ", усилие $it/10" } ?: ""))
             sessionDao.logsForSession(s.id).forEach { l ->
                 appendLine("   ${l.exerciseName}: ${fmt(l.weightKg)} кг × ${l.reps} (подход ${l.setIndex}, пульс ср/макс ${l.avgHr ?: "—"}/${l.maxHr ?: "—"}, пауза до подхода ${l.restBeforeSec ?: "—"} с)")
             }
@@ -134,19 +137,19 @@ class ProgressAnalyzer(
         bodyWeightDao.allFlow().first().lastOrNull()?.let {
             appendLine("Вес тела: ${fmt(it.weightKg)} кг (последнее измерение ${it.date}).")
         }
-        if (health.isAvailable()) {
-            runCatching {
-                val steps = health.stepsHistory(7)
-                appendLine("Шаги за 7 дней по дням: " + steps.joinToString { "${it.first}: ${it.second}" })
-                val sleep = health.sleepHistory(7)
-                appendLine("Сон в минутах по ночам: " + sleep.joinToString { "${it.nightDate}: ${it.minutes}" })
-                val tennis = health.exerciseSessions(7)
-                    .filter { it.title.contains("еннис", true) || it.title.contains("ennis", true) }
-                if (tennis.isNotEmpty()) {
-                    val total = tennis.sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }
-                    appendLine("Теннис за неделю: ${tennis.size} сессии(й), суммарно $total мин.")
-                }
-            }
+        val access = if (health.isAvailable()) runCatching { HealthAccess(health.grantedPermissions()) }.getOrNull() else null
+        if (access != null) {
+            if (HealthMetric.STEPS in access) appendLine("Шаги за 7 дней: " + health.stepsHistory(7).joinToString { "${it.first}: ${it.second}" })
+            if (HealthMetric.SLEEP in access) appendLine("Сон по ночам, мин: " + health.sleepHistory(7).joinToString { "${it.nightDate}: ${it.minutes}" })
+        }
+        val external = if (access != null && HealthMetric.EXERCISE in access)
+            runCatching { health.exerciseSessions(30, access, details = false) }.getOrNull() else null
+        appendLine("Итоги ${if (external == null) "только FitPulse" else "FitPulse и Health Connect"}. Подробные записи выше уже учтены за соответствующие даты.")
+        for (days in listOf(7, 30)) {
+            val summary = activitySummary(allSessions, external.orEmpty(), days)
+            appendLine("$days дней: занятий ${summary.entries.size}, активных дней ${summary.activeDays}, ${summary.minutes} мин.")
+            summary.bySport.forEach { (label, rows) -> appendLine("$label: ${rows.size}, всего ${rows.sumOf { it.minutes }} мин") }
+            if (summary.rated.isNotEmpty()) appendLine("Нагрузка (мин × усилие 1–10): ${summary.load} только за ${summary.rated.size} оценённых занятий.")
         }
         appendLine()
         appendLine(
@@ -154,7 +157,7 @@ class ProgressAnalyzer(
                     "2) по двойной прогрессии назови точный вес для каждого упражнения на следующую тренировку " +
                     "(учти указанный шаг веса, повышай только если все подходы достигли верха повторений); " +
                     "3) предложи изменения плана с учётом расписания, длительности каждого занятия, нагрузки на ноги и дельты " +
-                    "и тенниса по плану; 4) дай рекомендации по отдыху (между подходами — до пульса < 120) и сну. " +
+                    "и кардио по плану; 4) дай рекомендации по отдыху (между подходами — до пульса < 120) и сну. " +
                     "Отвечай по-русски, конкретно, без общих слов."
         )
     }

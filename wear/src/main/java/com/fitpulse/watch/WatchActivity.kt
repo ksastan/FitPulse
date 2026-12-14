@@ -81,7 +81,7 @@ class WatchActivity : Activity(), MessageClient.OnMessageReceivedListener {
         render = MainScope().launch {
             while (isActive) {
                 val current = TrainingService.running
-                label.text = current?.let { if (it.tennis) "Теннис" else "Силовая" }
+                label.text = current?.sport?.title
                     ?: TrainingService.error ?: if (allowed()) hint else "Нужен доступ к пульсу и активности"
                 heart.visibility = if (current == null) View.GONE else View.VISIBLE
                 val bpm = TrainingService.last?.current(System.currentTimeMillis(), current?.session ?: 0L)

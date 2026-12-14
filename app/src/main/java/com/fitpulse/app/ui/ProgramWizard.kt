@@ -1,5 +1,8 @@
 package com.fitpulse.app.ui
 
+import com.fitpulse.link.Sport
+import com.fitpulse.app.data.isCardio
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -53,7 +56,7 @@ fun ProgramWizard(initial: ProgramDraft, onClose: () -> Unit, onSave: (ProgramDr
                         sessions.forEachIndexed { i, day ->
                             val weekday = draft.days.indexOf(day) + 1L
                             FilterChip(selected = selected == day, onClick = { index = i }, label = {
-                                Text(Fmt.dow(weekday) + if (day.type == "GYM") " · Зал" else " · Теннис")
+                                Text(Fmt.dow(weekday) + if (day.type == "GYM") " · Зал" else " · Кардио")
                             })
                         }
                     }
@@ -76,9 +79,9 @@ fun ProgramWizard(initial: ProgramDraft, onClose: () -> Unit, onSave: (ProgramDr
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(Fmt.dow(position + 1L), Modifier.width(30.dp), fontWeight = FontWeight.Bold)
-                                        listOf("GYM" to "Зал", "TENNIS" to "Теннис", "REST" to "Отдых").forEach { (type, title) ->
-                                            FilterChip(selected = day.type == type,
-                                                onClick = { draft = draft.assign(day, type) },
+                                        listOf("GYM" to "Зал", "CARDIO" to "Кардио", "REST" to "Отдых").forEach { (type, title) ->
+                                            FilterChip(selected = day.type == type || (type == "CARDIO" && day.isCardio),
+                                                onClick = { if (type != "CARDIO" || !day.isCardio) draft = draft.assign(day, type) },
                                                 label = { Text(title, fontSize = 13.sp) })
                                         }
                                     }
@@ -144,8 +147,20 @@ private fun DaySetup(day: PlanDayEntity, draft: ProgramDraft, change: (ProgramDr
             change(draft.change(day.copy(durationMin = day.durationMin + 5)))
         }) { Text("+") }
     }
-    if (day.type == "TENNIS") {
-        Text("На корте FitPulse запишет длительность и пульс с часов.")
+    if (day.isCardio) {
+        Text("Вид кардио по плану", fontWeight = FontWeight.Bold)
+        Sport.cardioTypes.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pair.forEach { sport ->
+                    FilterChip(selected = day.type == sport.name, label = { Text(sport.title) },
+                        onClick = {
+                            val name = if (day.name == Sport.from(day.type)?.title) sport.title else day.name
+                            change(draft.change(day.copy(type = sport.name, name = name)))
+                        })
+                }
+            }
+        }
+        Text("Перед стартом можно выбрать другой вид спорта на один раз.")
         return
     }
     Text("Упражнения · ${rows.size}", fontWeight = FontWeight.Bold)

@@ -1,5 +1,7 @@
 package com.fitpulse.app.health
 
+import com.fitpulse.app.data.activitySport
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -52,8 +54,7 @@ class PulseListener : WearableListenerService() {
                 val token = session?.startedAt
                 when (event.path) {
                     Link.READY -> if (session != null) {
-                        val tennis = db.exerciseDao().dayById(session.dayId)?.type == "TENNIS"
-                        messages.sendMessage(event.sourceNodeId, Link.START, Command(session.startedAt, tennis).encode())
+                        messages.sendMessage(event.sourceNodeId, Link.START, Command(session.startedAt, session.activitySport).encode())
                     }
                     Link.BUSY -> if (session != null && event.data.decodeToString() == token.toString()) {
                         dao.updateSession(session.copy(exportState = HealthExport.BUSY))

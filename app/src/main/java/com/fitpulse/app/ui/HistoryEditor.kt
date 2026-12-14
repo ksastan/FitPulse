@@ -65,7 +65,8 @@ private fun HistoryDialog(session: WorkoutSessionEntity, logs: List<SetLogEntity
         logs.map { Entry(it.exerciseName, it.weightKg.toString().removeSuffix(".0").replace('.', ','), it.reps.toString()) }
             .toMutableStateList()
     }
-    val draft = editHistory(session, date, minutes.toIntOrNull() ?: -1, logs.mapIndexed { i, row ->
+    val feedback = remember(session.id) { Feedback(session.effort, session.gameNote.orEmpty()) }
+    val draft = editHistory(session.copy(effort = feedback.effort, gameNote = feedback.note.trim().ifEmpty { null }), date, minutes.toIntOrNull() ?: -1, logs.mapIndexed { i, row ->
         row.copy(exerciseName = rows[i].name, reps = rows[i].reps.toIntOrNull() ?: 0,
             weightKg = Fmt.parseKg(rows[i].weight) ?: -1.0)
     })
@@ -80,6 +81,7 @@ private fun HistoryDialog(session: WorkoutSessionEntity, logs: List<SetLogEntity
                 }) { Text("Дата · $date") }
                 OutlinedTextField(minutes, { minutes = it }, label = { Text("Длительность, мин") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (session.activitySport.cardio) CardioFields(feedback)
                 Text("Пульс и интервалы подходов сохранятся. План и уже отправленные данные Health Connect останутся прежними.", fontSize = 12.sp)
                 rows.forEachIndexed { index, entry ->
                     Text("Подход ${index + 1}", color = MaterialTheme.colorScheme.primary)

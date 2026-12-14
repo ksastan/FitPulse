@@ -50,7 +50,7 @@ fun FitPulseTheme(content: @Composable () -> Unit) {
 
 object DayColors {
     val gym = Color(0xFFFF6A3D)
-    val tennis = Color(0xFF58A6FF)
+    val cardio = Color(0xFF58A6FF)
     val rest = Color(0xFF34D17B)
 }
 

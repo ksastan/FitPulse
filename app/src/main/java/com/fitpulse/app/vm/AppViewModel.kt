@@ -1,5 +1,8 @@
 package com.fitpulse.app.vm
 
+import com.fitpulse.link.Sport
+import com.fitpulse.app.data.activitySport
+
 import android.app.Application
 import androidx.room.withTransaction
 import com.fitpulse.app.data.HistoryEdit
@@ -224,7 +227,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val targetMinutes: Int,
         val startedAt: Long,
         val exercises: List<ActiveExercise>,
-        val tennis: Boolean,
+        val sport: Sport,
         val currentHr: Int? = null,
         val resting: Boolean = false,
         val restSecondsElapsed: Int = 0,
@@ -254,13 +257,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _workout.value = buildWorkout(s)
     }
 
-    fun startWorkout(dayId: Long) {
+    fun startWorkout(dayId: Long, choice: Sport? = null) {
         viewModelScope.launch {
             val session = db.withTransaction {
                 sessionDao.activeSession()?.let { return@withTransaction it }
                 val day = exerciseDao.dayById(dayId) ?: return@withTransaction null
                 if (day.type == "REST" || (day.type == "GYM" && exerciseDao.exercisesForDay(dayId).isEmpty())) return@withTransaction null
-                val id = sessionDao.insertSession(WorkoutSessionEntity(dayId = dayId, sport = day.type, planName = day.name,
+                val planned = Sport.from(day.type) ?: return@withTransaction null
+                val sport = choice ?: planned
+                if (sport.cardio != planned.cardio) return@withTransaction null
+                val name = if (sport == planned) day.name else sport.title
+                val id = sessionDao.insertSession(WorkoutSessionEntity(dayId = dayId, sport = sport.name, planName = name,
                     date = LocalDate.now().toString(), startedAt = System.currentTimeMillis()))
                 sessionDao.byId(id)
             } ?: return@launch
@@ -325,7 +332,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        return WorkoutState(sessionId = session.id, dayName = day.name, targetMinutes = day.durationMin, startedAt = session.startedAt, exercises = finalExercises, tennis = day.type == "TENNIS")
+        return WorkoutState(sessionId = session.id, dayName = session.planName ?: day.name, targetMinutes = day.durationMin, startedAt = session.startedAt, exercises = finalExercises, sport = session.activitySport)
     }
 
     /** Подходы последней тренировки для имени упражнения. */
@@ -422,19 +429,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _workout.value = _workout.value?.copy(resting = false)
     }
 
-    fun finishWorkout() {
+    fun finishWorkout(end: Long, effort: Int?, gameNote: String?) {
         val w = _workout.value ?: return
         if (w.activeIndex != null || w.saving) return
         _workout.value = w.copy(saving = true)
         viewModelScope.launch {
-            val end = System.currentTimeMillis()
             WatchLink.stop(getApplication(), w.startedAt)
             if (sessionDao.latestPulse(w.sessionId) != null) delay(1500)
             val finished = db.withTransaction {
                 val session = sessionDao.byId(w.sessionId) ?: return@withTransaction null
                 val points = sessionDao.pulse(w.sessionId, w.startedAt, end).map { Instant.ofEpochMilli(it.time) to it.bpm }
                 val state = HealthExport.initialState(session.exportState == HealthExport.BUSY, points.isNotEmpty())
-                val done = session.copy(finishedAt = end, durationMin = ((end - w.startedAt) / 60000).toInt(),
+                val done = session.copy(finishedAt = end,
+                    effort = effort?.takeIf { w.sport.cardio && it in 1..10 },
+                    gameNote = gameNote?.trim()?.take(240)?.takeIf { w.sport.cardio && it.isNotEmpty() }, durationMin = ((end - w.startedAt) / 60000).toInt(),
                     exportKey = UUID.randomUUID().toString(), exportState = state)
                 val result = savePulse(done, points)
                 if (state == HealthExport.BUSY) sessionDao.clearPulse(w.sessionId)
@@ -559,7 +567,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val logs = sessionDao.logsForSession(old.id).associateBy { it.id }
                     val shift = edit.session.startedAt - old.startedAt
                     if (shift != 0L) sessionDao.shiftPulse(old.id, shift)
-                    sessionDao.updateSession(old.copy(date = edit.session.date, durationMin = edit.session.durationMin,
+                    sessionDao.updateSession(old.copy(effort = edit.session.effort, gameNote = edit.session.gameNote,
+                        date = edit.session.date, durationMin = edit.session.durationMin,
                         startedAt = edit.session.startedAt, finishedAt = edit.session.finishedAt))
                     sessionDao.updateLogs(edit.logs.map { row ->
                         val original = logs.getValue(row.id)
@@ -599,7 +608,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val lastNightSleepMinutes: Long? = null,
         val stepsHistory: List<Pair<LocalDate, Long>> = emptyList(),
         val sleepHistory: List<NightSleep> = emptyList(),
-        val workouts: List<WatchWorkout> = emptyList()
+        val workouts: List<WatchWorkout> = emptyList(),
+        val workoutsFailed: Boolean = false
     )
 
     private val _healthUi = MutableStateFlow(HealthUi())
@@ -651,6 +661,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _healthUi.value = state.copy(loading = true, pulse = pulse)
             val today = if (HealthMetric.STEPS in access || HealthMetric.ACTIVE in access)
                 health.dailyTotals(LocalDate.now(), access) else null
+            val workouts = try {
+                health.exerciseSessions(30, access)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
             val data = state.copy(
                 pulse = pulse,
                 todaySteps = today?.steps ?: 0,
@@ -658,7 +673,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 lastNightSleepMinutes = if (HealthMetric.SLEEP in access) health.lastNightSleep() else null,
                 stepsHistory = if (HealthMetric.STEPS in access) health.stepsHistory(14) else emptyList(),
                 sleepHistory = if (HealthMetric.SLEEP in access) health.sleepHistory(7) else emptyList(),
-                workouts = if (HealthMetric.EXERCISE in access) health.exerciseSessions(30, access) else emptyList()
+                workouts = workouts.orEmpty(), workoutsFailed = workouts == null
             )
             ensureActive()
             _healthUi.value = data

@@ -1,5 +1,7 @@
 package com.fitpulse.app
 
+import com.fitpulse.link.Sport
+
 import com.fitpulse.app.data.*
 import com.fitpulse.link.*
 import java.time.LocalDate
@@ -60,7 +62,7 @@ class EditingTest {
     }
 
     @Test fun watchProtocol() {
-        listOf(true, false).forEach {
+        Sport.entries.forEach {
             val command = Command(99, it)
             assertEquals(command, Command.parse(command.encode()))
         }
