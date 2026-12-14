@@ -64,7 +64,7 @@ fun AiScreen(vm: AppViewModel) {
             color = MaterialTheme.colorScheme.onBackground
         )
         Text(
-            "Модель анализирует тренировки, веса, пульс, сон и шаги — и корректирует план: приоритет груди, 2 силовые в неделю по ≤ 40 минут.",
+            "Модель анализирует тренировки, веса, пульс, сон и шаги с учётом твоего расписания.",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
@@ -172,8 +172,8 @@ private fun ManualCoach(vm: AppViewModel) {
             status = ""
         }, label = { Text("Ответ ИИ · JSON") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
         androidx.compose.material3.OutlinedButton(onClick = {
-            advice = runCatching { com.fitpulse.app.ai.Coach.parse(input) }.getOrNull()
-            status = if (advice == null) "Проверь JSON. Нужны analysis и correctedProgram (null или два дня с целями вида 3 × 8–12 и полем equipment)." else ""
+            advice = runCatching { vm.parseAdvice(input) }.getOrNull()
+            status = if (advice == null) "Проверь JSON. Нужны analysis и correctedProgram (null или все силовые дни по порядку с целями вида 3 × 8–12 и полем equipment)." else ""
         }, enabled = input.isNotBlank()) { Text("Проверить ответ") }
         if (status.isNotBlank()) Text(status, fontSize = 13.sp)
         advice?.let { result ->
@@ -187,7 +187,7 @@ private fun ManualCoach(vm: AppViewModel) {
                         if (e.notes.isNotBlank()) Text(e.notes, fontSize = 12.sp)
                     }
                 }
-                Text("Оба силовых дня будут заменены. Вернуть предыдущую программу можно в плане через «Изменить».", fontSize = 13.sp)
+                Text("Упражнения во всех силовых днях будут заменены. Вернуть предыдущую программу можно в плане через «Изменить».", fontSize = 13.sp)
                 Button(enabled = active == null, onClick = {
                     vm.replaceProgram(result.exercises)
                     advice = null

@@ -8,6 +8,7 @@ import com.fitpulse.app.health.WatchLink
 import com.fitpulse.link.Reading
 import com.fitpulse.app.data.Training
 import com.fitpulse.app.data.ProgramStore
+import com.fitpulse.app.data.ProgramDraft
 import com.fitpulse.app.data.nextInPair
 import com.fitpulse.app.data.withPulse
 import com.fitpulse.app.ai.Coach
@@ -84,11 +85,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _plan = MutableStateFlow<List<PlanItem>>(emptyList())
     val plan: StateFlow<List<PlanItem>> = _plan.asStateFlow()
 
-    suspend fun manualPrompt() = analyzer.buildPrompt() + Coach.format
+    private fun strengthDays() = plan.value.filter { it.day.type == "GYM" }
+        .associate { Fmt.dow(it.weekday) to it.day.id }
 
-    fun replaceProgram(rows: List<ExerciseEntity>? = null, restore: Boolean = false) {
+    suspend fun manualPrompt() = analyzer.buildPrompt() + Coach.formatFor(strengthDays().keys.toList())
+    fun parseAdvice(input: String) = Coach.parse(input, strengthDays())
+
+    suspend fun reorder(id: Long, direction: Int) {
+        db.withTransaction {
+            if (sessionDao.activeSession() != null) return@withTransaction
+            val row = exerciseDao.byId(id) ?: return@withTransaction
+            val list = exerciseDao.exercisesForDay(row.dayId).toMutableList()
+            val index = list.indexOf(row)
+            if (index + direction !in list.indices) return@withTransaction
+            list.add(index + direction, list.removeAt(index))
+            list.forEachIndexed { order, e -> exerciseDao.updateExercise(e.copy(orderIndex = order)) }
+        }
+        refreshPlanSuspend()
+    }
+
+    suspend fun promoteAlternative(id: Long) {
+        db.withTransaction {
+            if (sessionDao.activeSession() != null) return@withTransaction
+            val alternative = exerciseDao.alternativeById(id) ?: return@withTransaction
+            val original = exerciseDao.byId(alternative.exerciseId) ?: return@withTransaction
+            exerciseDao.updateExercise(original.copy(name = alternative.name, equipment = alternative.equipment,
+                progressionStepKg = alternative.progressionStepKg))
+            exerciseDao.updateAlternative(alternative.copy(name = original.name, equipment = original.equipment,
+                progressionStepKg = original.progressionStepKg))
+        }
+        refreshPlanSuspend()
+    }
+
+    suspend fun editAlternative(a: ExerciseAlternativeEntity) {
+        exerciseDao.updateAlternative(a)
+        rebuildWorkoutAlternatives()
+    }
+
+    fun replaceProgram(rows: List<ExerciseEntity>? = null, restore: Boolean = false, draft: ProgramDraft? = null) {
         viewModelScope.launch {
-            val ok = ProgramStore(db).replace(rows, restore)
+            val ok = ProgramStore(db).replace(rows, restore, draft)
             refreshPlanSuspend()
             val message = if (ok) "Программа обновлена" else "Заверши тренировку или проверь наличие предыдущей версии"
             android.widget.Toast.makeText(getApplication(), message, android.widget.Toast.LENGTH_LONG).show()
@@ -124,6 +160,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (exerciseDao.byId(e.id)?.muscleGroup != e.muscleGroup) {
                 exerciseDao.clearAlternatives(e.id)
                 Training.alternatives(e).forEach { exerciseDao.insertAlternative(it) }
+            } else {
+                exerciseDao.alternativesFor(e.id).filter { it.name.equals(e.name, true) }
+                    .forEach { exerciseDao.deleteAlternative(it) }
             }
             exerciseDao.updateExercise(e)
         }
@@ -182,6 +221,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     data class WorkoutState(
         val sessionId: Long,
         val dayName: String,
+        val targetMinutes: Int,
         val startedAt: Long,
         val exercises: List<ActiveExercise>,
         val tennis: Boolean,
@@ -218,8 +258,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val session = db.withTransaction {
                 sessionDao.activeSession()?.let { return@withTransaction it }
-                if (exerciseDao.dayById(dayId)?.type != "TENNIS" && exerciseDao.exercisesForDay(dayId).isEmpty()) return@withTransaction null
-                val id = sessionDao.insertSession(WorkoutSessionEntity(dayId = dayId,
+                val day = exerciseDao.dayById(dayId) ?: return@withTransaction null
+                if (day.type == "REST" || (day.type == "GYM" && exerciseDao.exercisesForDay(dayId).isEmpty())) return@withTransaction null
+                val id = sessionDao.insertSession(WorkoutSessionEntity(dayId = dayId, sport = day.type, planName = day.name,
                     date = LocalDate.now().toString(), startedAt = System.currentTimeMillis()))
                 sessionDao.byId(id)
             } ?: return@launch
@@ -284,7 +325,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        return WorkoutState(sessionId = session.id, dayName = day.name, startedAt = session.startedAt, exercises = finalExercises, tennis = day.type == "TENNIS")
+        return WorkoutState(sessionId = session.id, dayName = day.name, targetMinutes = day.durationMin, startedAt = session.startedAt, exercises = finalExercises, tennis = day.type == "TENNIS")
     }
 
     /** Подходы последней тренировки для имени упражнения. */

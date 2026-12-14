@@ -30,11 +30,11 @@ class EditingTest {
 
     @Test fun arbitraryPairsCannotOverlapOrCrossDays() {
         val rows = Training.week.mapIndexed { i, ex -> ex.copy(id = i + 1L) }
-        assertEquals(listOf(2L, 3L, 4L), rows.partnersFor(1).map { it.id })
+        assertEquals(listOf(2L, 3L, 4L, 5L), rows.partnersFor(1).map { it.id })
         val paired = rows.map { if (it.id == 1L) it.copy(partnerId = 4) else it }
         assertTrue(paired.partnersFor(4).isEmpty())
         assertTrue(paired.partnersFor(1).isEmpty())
-        assertEquals(listOf(3L), paired.partnersFor(2).map { it.id })
+        assertEquals(listOf(3L, 5L), paired.partnersFor(2).map { it.id })
     }
 
     private val session = WorkoutSessionEntity(10, 5, "1970-01-01", 100, 90100, 1, 100, 120, 151)

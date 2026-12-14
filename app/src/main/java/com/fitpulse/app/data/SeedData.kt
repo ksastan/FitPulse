@@ -12,11 +12,11 @@ object SeedData {
         if (dao.allDays().isNotEmpty()) return
 
         listOf(
-            PlanDayEntity(1, "GYM", "Грудь и спина · А", 40),
+            PlanDayEntity(1, "GYM", "Верх тела · А", 40),
             PlanDayEntity(2, "TENNIS", "Теннис", 60),
             PlanDayEntity(3, "REST", "Отдых", 0),
             PlanDayEntity(4, "REST", "Отдых", 0),
-            PlanDayEntity(5, "GYM", "Спина и грудь · Б", 40),
+            PlanDayEntity(5, "GYM", "Спина, грудь и ноги · Б", 40),
             PlanDayEntity(6, "REST", "Отдых / лёгкая активность", 0),
             PlanDayEntity(7, "REST", "Отдых", 0)
         ).forEach { dao.insertDay(it) }

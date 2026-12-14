@@ -67,8 +67,12 @@ data class WorkoutSessionEntity(
     val avgHr: Int? = null,
     val maxHr: Int? = null,
     val exportKey: String? = null,
-    val exportState: String? = null
+    val exportState: String? = null,
+    val sport: String? = null,
+    val planName: String? = null
 )
+
+val WorkoutSessionEntity.isTennis: Boolean get() = sport?.let { it == "TENNIS" } ?: (dayId == 2L)
 
 /** Записанный подход. Хранит снимок имени упражнения (учитывает замену на альтернативу). */
 @Entity(tableName = "set_logs")
@@ -147,6 +151,9 @@ interface ExerciseDao {
 
     @Insert
     suspend fun insertAlternative(a: ExerciseAlternativeEntity): Long
+
+    @Update
+    suspend fun updateAlternative(a: ExerciseAlternativeEntity)
 
     @Delete
     suspend fun deleteAlternative(a: ExerciseAlternativeEntity)
@@ -233,7 +240,7 @@ interface BodyWeightDao {
         SetLogEntity::class,
         BodyWeightEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class FitPulseDatabase : RoomDatabase() {
@@ -274,6 +281,13 @@ abstract class FitPulseDatabase : RoomDatabase() {
                         override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                             db.execSQL("ALTER TABLE workout_sessions ADD COLUMN exportKey TEXT")
                             db.execSQL("ALTER TABLE workout_sessions ADD COLUMN exportState TEXT")
+                        }
+                    })
+                    .addMigrations(object : androidx.room.migration.Migration(4, 5) {
+                        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            db.execSQL("ALTER TABLE workout_sessions ADD COLUMN sport TEXT")
+                            db.execSQL("ALTER TABLE workout_sessions ADD COLUMN planName TEXT")
+                            db.execSQL("UPDATE workout_sessions SET sport=CASE WHEN dayId=2 THEN 'TENNIS' ELSE 'GYM' END, planName=CASE WHEN dayId=4 THEN 'Силовая · Б' ELSE (SELECT name FROM plan_days WHERE id=workout_sessions.dayId) END")
                         }
                     })
                     .build()

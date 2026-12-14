@@ -1,5 +1,6 @@
 package com.fitpulse.app.ai
 
+import com.fitpulse.app.data.isTennis
 import com.fitpulse.app.data.BodyWeightDao
 import com.fitpulse.app.data.ExerciseDao
 import com.fitpulse.app.data.SessionDao
@@ -77,9 +78,10 @@ class ProgressAnalyzer(
         if (sessions.isEmpty()) {
             appendLine("• Пока нет завершённых тренировок — начни первую во вкладке «Тренировка».")
         }
-        sessions.firstOrNull { it.dayId != 2L }?.let { s ->
-            if (s.durationMin > 40) {
-                appendLine("• Последняя тренировка длилась ${s.durationMin} мин — дольше лимита 40 минут, пересмотри число подходов.")
+        sessions.firstOrNull { !it.isTennis }?.let { s ->
+            val limit = gymDays.firstOrNull { it.id == s.dayId }?.durationMin
+            if (limit != null && s.durationMin > limit) {
+                appendLine("• Последняя тренировка длилась ${s.durationMin} мин — дольше плана ($limit мин), пересмотри число подходов.")
             }
             s.avgHr?.let { if (it > 150) appendLine("• Средний пульс тренировки $it — высоко. Отдыхай между подходами до пульса < 120.") }
         }
@@ -107,7 +109,7 @@ class ProgressAnalyzer(
     suspend fun buildPrompt(): String = buildString {
         appendLine("Я тренируюсь по приложению FitPulse. Проанализируй мои данные и скорректируй план.")
         appendLine()
-        appendLine("ПЛАН (текущая неделя). Дни JSON являются кодами силовых шаблонов. Пн = ${dayName(settings.schedule().weekday(1))}, Пт = ${dayName(settings.schedule().weekday(5))}.")
+        appendLine("ПЛАН (текущая неделя)")
         val schedule = settings.schedule()
         exerciseDao.allDays().sortedBy { schedule.weekday(it.id) }.forEach { d ->
             appendLine("— ${dayName(schedule.weekday(d.id))}: ${d.name}" + if (d.durationMin > 0) " (${d.durationMin} мин)" else "")
@@ -123,7 +125,7 @@ class ProgressAnalyzer(
         if (sessions.isEmpty()) appendLine("Завершённых тренировок пока нет.")
         sessions.sortedBy { it.startedAt }.forEach { s ->
             val hr = s.avgHr?.let { ", пульс ${s.minHr}/${it}/${s.maxHr} (мин/ср/макс)" } ?: ""
-            appendLine("ТРЕНИРОВКА ${if (s.dayId == 2L) "теннис" else "силовая"} ${s.date}, длительность ${s.durationMin} мин$hr")
+            appendLine("ТРЕНИРОВКА ${if (s.isTennis) "теннис" else "силовая"} ${s.date}, длительность ${s.durationMin} мин$hr")
             sessionDao.logsForSession(s.id).forEach { l ->
                 appendLine("   ${l.exerciseName}: ${fmt(l.weightKg)} кг × ${l.reps} (подход ${l.setIndex}, пульс ср/макс ${l.avgHr ?: "—"}/${l.maxHr ?: "—"}, пауза до подхода ${l.restBeforeSec ?: "—"} с)")
             }
@@ -150,8 +152,8 @@ class ProgressAnalyzer(
         appendLine(
             "ЗАДАЧА: 1) оцени восстановление и нагрузку; " +
                     "2) по двойной прогрессии назови точный вес для каждого упражнения на следующую тренировку " +
-                    "(штанга +2,5 кг, гантели +2 кг — только если все подходы достигли верха повторений); " +
-                    "3) предложи изменения плана с учётом приоритета груди (2 силовые в неделю, по расписанию выше, каждая ≤ 40 минут) " +
+                    "(учти указанный шаг веса, повышай только если все подходы достигли верха повторений); " +
+                    "3) предложи изменения плана с учётом расписания, длительности каждого занятия, нагрузки на ноги и дельты " +
                     "и тенниса по плану; 4) дай рекомендации по отдыху (между подходами — до пульса < 120) и сну. " +
                     "Отвечай по-русски, конкретно, без общих слов."
         )

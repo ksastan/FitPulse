@@ -1,5 +1,6 @@
 package com.fitpulse.app.ui
 
+import com.fitpulse.app.data.isTennis
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -52,7 +53,7 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
     val finished = sessions.filter { it.finishedAt != null }.sortedBy { it.startedAt }
 
     // Объём каждой тренировки (сумма вес × повторения)
-    val volume = finished.filter { it.dayId != 2L }.takeLast(12).map { s ->
+    val volume = finished.filter { !it.isTennis }.takeLast(12).map { s ->
         val v = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toFloat()
         Fmt.dateShort(LocalDate.parse(s.date)) to v
     }
@@ -201,12 +202,12 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
                     val hr = s.avgHr?.let { " · средний $it · пик ${s.maxHr} уд/мин" } ?: ""
                     Column(Modifier.padding(vertical = 6.dp)) {
                         Text(
-                            "${Fmt.dateShort(LocalDate.parse(s.date))} · ${if (s.dayId == 4L) "Силовая · Б" else dayNames[s.dayId] ?: "Тренировка"}",
+                            "${Fmt.dateShort(LocalDate.parse(s.date))} · ${s.planName ?: dayNames[s.dayId] ?: "Тренировка"}",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            "${s.durationMin} мин" + (if (s.dayId == 2L) "" else " · объём $vol кг") + hr,
+                            "${s.durationMin} мин" + (if (s.isTennis) "" else " · объём $vol кг") + hr,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

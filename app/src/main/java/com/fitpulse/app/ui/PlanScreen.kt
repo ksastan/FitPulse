@@ -60,6 +60,7 @@ import com.fitpulse.app.MUSCLE_GROUPS
 import com.fitpulse.app.data.ExerciseAlternativeEntity
 import com.fitpulse.app.data.ExerciseEntity
 import com.fitpulse.app.data.PlanDayEntity
+import com.fitpulse.app.data.ProgramDraft
 import com.fitpulse.app.data.Schedule
 import com.fitpulse.app.data.partnersFor
 import java.time.LocalDate
@@ -71,15 +72,17 @@ import kotlinx.coroutines.launch
 fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
     val active by vm.workout.collectAsState()
     var edit by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text("Заменить силовые дни?") },
-        text = { Text("А · Жим, турник, бабочка + нижний блок.\nБ · Тяга штанги, брусья, верхний блок.\nТекущую версию можно будет вернуть.") },
-        confirmButton = { TextButton(onClick = { vm.replaceProgram(); confirm = false }) { Text("Применить") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } }
-    )
     val plan by vm.plan.collectAsState()
+    var wizard by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (wizard && active == null && plan.size == 7) {
+        val regular = vm.settings.regular()
+        ProgramWizard(ProgramDraft(plan.sortedBy { regular.weekday(it.day.id) }.map { it.day },
+            plan.flatMap { it.exercises }), onClose = { wizard = false }) {
+            vm.replaceProgram(draft = it)
+            wizard = false
+            edit = false
+        }
+    }
     val scope = rememberCoroutineScope()
 
     var moving by remember { mutableStateOf<AppViewModel.PlanItem?>(null) }
@@ -162,7 +165,7 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
             if (active == null) {
                 Row {
                     OutlinedButton(onClick = { edit = !edit }) { Text(if (edit) "Готово" else "Изменить") }
-                    TextButton(onClick = { confirm = true }) { Text("Шаблон «Зал + теннис»") }
+                    TextButton(enabled = plan.size == 7, onClick = { wizard = true }) { Text("Мастер программы") }
                 }
                 if (edit) TextButton(onClick = { vm.replaceProgram(restore = true) }) { Text("Вернуть предыдущую программу") }
             } else TextButton(onClick = onStartWorkout) { Text("Продолжить тренировку") }
@@ -172,6 +175,7 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
                 edit = edit && active == null,
                 active = active != null,
                 onPair = { pairing = it },
+                onReorder = { id, delta -> scope.launch { vm.reorder(id, delta) } },
                 onUnpair = { id -> scope.launch { vm.pair(id, null) } },
                 weekday = item.weekday,
                 onMove = { moving = item },
@@ -230,6 +234,7 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
 @Composable
 private fun DayCard(
     edit: Boolean, active: Boolean, onPair: (ExerciseEntity) -> Unit,
+    onReorder: (Long, Int) -> Unit,
     onUnpair: (Long) -> Unit, weekday: Long, onMove: () -> Unit,
     day: PlanDayEntity,
     exercises: List<ExerciseEntity>,
@@ -296,7 +301,11 @@ private fun DayCard(
                             Icon(Icons.Outlined.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (edit) TextButton(onClick = { onAlts(e) }) { Text("Альтернативы") }
+                    if (edit) Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onAlts(e) }) { Text("Альтернативы") }
+                        TextButton(enabled = i > 0, onClick = { onReorder(e.id, -1) }) { Text("Выше") }
+                        TextButton(enabled = i < exercises.lastIndex, onClick = { onReorder(e.id, 1) }) { Text("Ниже") }
+                    }
                     val first = exercises.find { it.partnerId == e.id }
                     val partner = first ?: exercises.find { it.id == e.partnerId }
                     if (partner != null) {
@@ -328,7 +337,7 @@ private fun DayCard(
 }
 
 @Composable
-private fun ExerciseEditDialog(
+internal fun ExerciseEditDialog(
     base: ExerciseEntity?,
     dayId: Long,
     onSave: (ExerciseEntity) -> Unit,
@@ -342,6 +351,8 @@ private fun ExerciseEditDialog(
     var repsMin by remember { mutableStateOf(base?.repsMin ?: 6) }
     var repsMax by remember { mutableStateOf(base?.repsMax ?: 8) }
     var step by remember { mutableStateOf(base?.let { Fmt.kg(it.progressionStepKg) } ?: "2,5") }
+    var rest by remember { mutableStateOf(base?.restSec?.toString().orEmpty()) }
+    val validRest = rest.isBlank() || rest.toIntOrNull()?.let { it in 15..600 } == true
     var notes by remember { mutableStateOf(base?.notes ?: "") }
 
     AlertDialog(
@@ -385,6 +396,10 @@ private fun ExerciseEditDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 )
+                OutlinedTextField(rest, { rest = it }, label = { Text("Отдых, сек (15–600)") },
+                    placeholder = { Text("По пульсу") }, singleLine = true, isError = !validRest,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                 OutlinedTextField(
                     notes, { notes = it },
                     label = { Text("Заметки") },
@@ -393,7 +408,8 @@ private fun ExerciseEditDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = name.isNotBlank() && validRest &&
+                (step.isBlank() || Fmt.parseKg(step)?.let { it.isFinite() && it >= 0 } == true), onClick = {
                 val n = name.trim()
                 if (n.isEmpty()) return@TextButton
                 val s = (Fmt.parseKg(step) ?: defaultStepKg(equipment)).coerceAtLeast(0.0)
@@ -416,6 +432,7 @@ private fun ExerciseEditDialog(
                     repsMin = rMin,
                     repsMax = rMax,
                     progressionStepKg = s,
+                    restSec = rest.toIntOrNull(),
                     notes = notes.trim()
                 )
                 onSave(entity)
@@ -440,15 +457,20 @@ private fun AlternativesDialog(vm: AppViewModel, ex: ExerciseEntity, onDismiss: 
     var equipment by remember { mutableStateOf("MACHINE") }
     var step by remember { mutableStateOf("2,5") }
 
+    var editing by remember { mutableStateOf<ExerciseAlternativeEntity?>(null) }
     LaunchedEffect(ex.id) { alts = vm.alternativesFor(ex.id) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Альтернативы: ${ex.name}") },
         text = {
-            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+            val scroll = rememberScrollState()
+            LaunchedEffect(editing?.id) {
+                if (editing != null) scroll.animateScrollTo(scroll.maxValue)
+            }
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(scroll)) {
                 Text(
-                    "Замены на ту же мышечную группу (${ex.muscleGroup}). Если тренажёр занят — переключаешься одним касанием во время тренировки, план не меняется.",
+                    "Группа · ${ex.muscleGroup}. «Сделать основным» поменяет упражнения местами в программе. Замена во время тренировки действует один раз.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -457,6 +479,12 @@ private fun AlternativesDialog(vm: AppViewModel, ex: ExerciseEntity, onDismiss: 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(a.name, fontSize = 14.sp)
+                            TextButton(onClick = {
+                                scope.launch {
+                                    vm.promoteAlternative(a.id)
+                                    onDismiss()
+                                }
+                            }) { Text("Сделать основным", fontSize = 12.sp) }
                             Text(
                                 "${Fmt.equipmentLabel(a.equipment)} · шаг +${Fmt.kg(a.progressionStepKg)} кг",
                                 fontSize = 11.sp,
@@ -464,8 +492,18 @@ private fun AlternativesDialog(vm: AppViewModel, ex: ExerciseEntity, onDismiss: 
                             )
                         }
                         IconButton(onClick = {
+                            editing = a
+                            name = a.name
+                            equipment = a.equipment
+                            step = Fmt.kg(a.progressionStepKg)
+                        }) { Icon(Icons.Outlined.Edit, contentDescription = "Изменить замену") }
+                        IconButton(onClick = {
                             scope.launch {
                                 vm.deleteAlternativeSuspend(a)
+                                if (editing?.id == a.id) {
+                                    editing = null
+                                    name = ""
+                                }
                                 alts = vm.alternativesFor(ex.id)
                             }
                         }) {
@@ -501,17 +539,22 @@ private fun AlternativesDialog(vm: AppViewModel, ex: ExerciseEntity, onDismiss: 
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank() && !name.trim().equals(ex.name, true) &&
-                alts.none { it.name.equals(name.trim(), true) } && Fmt.parseKg(step)?.let { it.isFinite() && it >= 0 } == true,
+                alts.none { it.id != editing?.id && it.name.equals(name.trim(), true) } && Fmt.parseKg(step)?.let { it.isFinite() && it >= 0 } == true,
                 onClick = {
                 val n = name.trim()
                 if (n.isNotEmpty()) {
+                    val original = editing
+                    val value = Fmt.parseKg(step) ?: defaultStepKg(equipment)
+                    val code = equipment
                     scope.launch {
-                        vm.addAlternativeSuspend(ex.id, n, equipment, Fmt.parseKg(step) ?: defaultStepKg(equipment))
+                        if (original == null) vm.addAlternativeSuspend(ex.id, n, code, value)
+                        else vm.editAlternative(original.copy(name = n, equipment = code, progressionStepKg = value))
                         alts = vm.alternativesFor(ex.id)
                     }
+                    editing = null
                     name = ""
                 }
-            }) { Text("Добавить") }
+            }) { Text(if (editing == null) "Добавить" else "Сохранить") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Готово") }

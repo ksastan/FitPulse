@@ -56,6 +56,13 @@ def check_ui(variant, package):
     print("Checking", package, flush=True)
     adb("install", f"app/build/outputs/apk/{variant}/app-{variant}.apk")
     print(adb("shell", "am", "start", "-W", "-n", package + "/com.fitpulse.app.MainActivity"), flush=True)
+    # Exercise all wizard steps, including starting over and returning to the existing plan.
+    tap(package, "Мастер программы")
+    tap(package, "С чистого листа")
+    tap(package, "Текущий план")
+    tap(package, "К занятиям")
+    tap(package, "Проверить план")
+    tap(package, "Сохранить программу")
     # Reopen the original tab after leaving the transient watch screen via another tab.
     tap(package, "Тренировка")
     tap(package, "Часы")
@@ -102,8 +109,8 @@ def check_health_provider():
         "com.fitpulse.app.test/androidx.test.runner.AndroidJUnitRunner"
     ], text=True, timeout=120)
     print(result, flush=True)
-    if "OK (1 test)" not in result:
-        raise AssertionError("Health Connect round trip did not pass")
+    if "OK (2 tests)" not in result:
+        raise AssertionError("Health Connect or program persistence tests did not pass")
 
 
 # Give the system launcher time to finish first-boot setup before installing the app.

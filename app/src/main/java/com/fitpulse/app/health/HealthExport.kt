@@ -1,5 +1,6 @@
 package com.fitpulse.app.health
 
+import com.fitpulse.app.data.isTennis
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
@@ -38,7 +39,7 @@ object HealthExport {
         val start = Instant.ofEpochMilli(session.startedAt)
         val finish = requireNotNull(session.finishedAt)
         val end = Instant.ofEpochMilli(finish)
-        val tennis = session.dayId == 2L // Stable template ID, including after a weekday move.
+        val tennis = session.isTennis
         val samples = points.asSequence().filter {
             it.sessionId == session.id && it.time in session.startedAt until finish && it.bpm in 1..300
         }.distinctBy { it.time }.sortedBy { it.time }.map {

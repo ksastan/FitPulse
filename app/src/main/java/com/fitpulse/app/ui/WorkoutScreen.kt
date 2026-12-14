@@ -74,7 +74,7 @@ private fun StartView(vm: AppViewModel) {
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Зал до 40 минут. Теннис 60 минут. Отдых между подходами — до пульса < 120 (обычно 2–4 минуты). Прогрессия: штанга +2,5 кг, гантели +2 кг.",
+                "Отдых между подходами — до пульса < 120 (обычно 2–4 минуты). Прогрессия: штанга +2,5 кг, гантели +2 кг.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
@@ -172,9 +172,9 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
                     Text(w.dayName, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     val elapsedMin = ((now - w.startedAt) / 60_000).toInt()
                     Text(
-                        if (w.tennis) "Прошло $elapsedMin мин из 60" else "Прошло $elapsedMin мин из 40${if (elapsedMin > 40) " — лимит превышен" else ""}",
+                        "Прошло $elapsedMin мин из ${w.targetMinutes}",
                         fontSize = 12.sp,
-                        color = if (!w.tennis && elapsedMin > 40) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (elapsedMin > w.targetMinutes) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 w.currentHr?.let { hr ->

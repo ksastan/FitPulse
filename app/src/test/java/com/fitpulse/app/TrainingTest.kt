@@ -32,7 +32,7 @@ class TrainingTest {
 
     @Test fun template() {
         assertEquals(listOf(1L,5L), Training.week.map { it.dayId }.distinct())
-        assertEquals(7, Training.week.size)
+        assertEquals(10, Training.week.size)
         Training.week.forEach { e ->
             val names = Training.alternatives(e).map { it.name }
             assertEquals(3, names.distinct().size)
@@ -53,7 +53,7 @@ class TrainingTest {
     }
 
     @Test fun promptExamplesAreImportable() {
-        val example = Coach.format.substringAfter("вместо null дай объект ").substringBefore(" с ДВУМЯ")
+        val example = Coach.formatFor(listOf("Пн", "Пт")).substringAfter("вместо null дай объект ").substringBefore("\n")
         assertEquals(listOf(1L,5L), Coach.parse("""{"analysis":"Ок","correctedProgram":$example}""").exercises.map { it.dayId })
         assertTrue(runCatching { Coach.parse(reply.replace("Пт", "Чт")) }.isFailure)
     }
