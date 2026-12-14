@@ -127,13 +127,25 @@ def check_health_provider():
     for permission in ["READ_EXERCISE", "READ_HEART_RATE", "WRITE_EXERCISE", "WRITE_HEART_RATE"]:
         adb("shell", "pm", "grant", "com.fitpulse.app", "android.permission.health." + permission)
     adb("install", "test-apk/app-debug-androidTest.apk")
-    result = subprocess.check_output([
-        "adb", "shell", "am", "instrument", "-w", "-e", "captureTimers", "true",
-        "com.fitpulse.app.test/androidx.test.runner.AndroidJUnitRunner"
-    ], text=True, timeout=120)
-    print(result, flush=True)
-    if "OK (3 tests)" not in result:
-        raise AssertionError("Health Connect, timer or program persistence tests did not pass")
+
+    def instrument(*options):
+        result = subprocess.check_output([
+            "adb", "shell", "am", "instrument", "-w", *options,
+            "com.fitpulse.app.test/androidx.test.runner.AndroidJUnitRunner"
+        ], text=True, timeout=160)
+        print(result, flush=True)
+        if "OK (" not in result or "FAILURES!!!" in result:
+            raise AssertionError("Android instrumentation failed")
+        return result
+
+    # Each UI suite launches MainActivity once in its own instrumentation process.
+    # A second launch in the same process can reuse a finishing Android 15 task.
+    timer = "com.fitpulse.app.RestTimerTest"
+    if "OK (2 tests)" not in instrument("-e", "notClass", timer):
+        raise AssertionError("Health Connect or program persistence tests did not pass")
+    adb("shell", "am", "force-stop", "com.fitpulse.app")
+    if not re.search(r"OK \(1 tests?\)", instrument("-e", "class", timer, "-e", "captureTimers", "true")):
+        raise AssertionError("Rest timer test did not pass")
 
     folder = Path("timer-screenshots")
     folder.mkdir(exist_ok=True)
