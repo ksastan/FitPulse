@@ -26,6 +26,11 @@ import com.fitpulse.app.data.SetLogEntity
 import com.fitpulse.app.data.SettingsStorage
 import com.fitpulse.app.data.WorkoutSessionEntity
 import com.fitpulse.app.health.HealthAccess
+import com.fitpulse.app.health.HealthExport
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 import com.fitpulse.app.health.HealthMetric
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -197,7 +202,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refreshPlan()
-        viewModelScope.launch { restoreActiveSession() }
+        viewModelScope.launch {
+            sessionDao.expirePulse(System.currentTimeMillis() - HealthExport.RETENTION)
+            restoreActiveSession()
+        }
         startTicker()
     }
 
@@ -384,13 +392,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val finished = db.withTransaction {
                 val session = sessionDao.byId(w.sessionId) ?: return@withTransaction null
                 val points = sessionDao.pulse(w.sessionId, w.startedAt, end).map { Instant.ofEpochMilli(it.time) to it.bpm }
-                val done = session.copy(finishedAt = end, durationMin = ((end - w.startedAt) / 60000).toInt())
+                val state = HealthExport.initialState(session.exportState == HealthExport.BUSY, points.isNotEmpty())
+                val done = session.copy(finishedAt = end, durationMin = ((end - w.startedAt) / 60000).toInt(),
+                    exportKey = UUID.randomUUID().toString(), exportState = state)
                 val result = savePulse(done, points)
-                sessionDao.clearPulse(w.sessionId)
+                if (state == HealthExport.BUSY) sessionDao.clearPulse(w.sessionId)
                 result
             }
             _workout.value = null
-            if (finished != null && finished.avgHr == null) syncPulse(finished)
+            if (finished != null) {
+                exportWorkout(finished.id)
+                if (finished.avgHr == null) syncPulse(finished)
+            }
+        }
+    }
+
+    private val historyLock = Mutex()
+    val exporting = MutableStateFlow<Long?>(null)
+
+    fun retryExport(id: Long) {
+        viewModelScope.launch { exportWorkout(id) }
+    }
+
+    private suspend fun exportWorkout(id: Long) = historyLock.withLock {
+        val session = sessionDao.byId(id) ?: return@withLock
+        val end = session.finishedAt ?: return@withLock
+        if (!HealthExport.retryable(session.exportState)) return@withLock
+        exporting.value = id
+        try {
+            sessionDao.expirePulse(System.currentTimeMillis() - HealthExport.RETENTION)
+            val points = sessionDao.pulse(id, session.startedAt, end)
+            val state = try {
+                withTimeoutOrNull(12_000) { health.export(session, points) } ?: HealthExport.FAILED
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SecurityException) {
+                HealthExport.DENIED
+            } catch (_: Exception) {
+                HealthExport.FAILED
+            }
+            db.withTransaction {
+                val current = sessionDao.byId(id) ?: return@withTransaction
+                sessionDao.updateSession(current.copy(exportState = state))
+                if (!HealthExport.retryable(state)) sessionDao.clearPulse(id)
+            }
+        } finally {
+            exporting.value = null
         }
     }
 
@@ -451,26 +498,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteHistory(id: Long) {
         viewModelScope.launch {
-            db.withTransaction {
-                if (sessionDao.byId(id)?.finishedAt == null) return@withTransaction
-                sessionDao.removeLogs(id)
-                sessionDao.clearPulse(id)
-                sessionDao.removeFinished(id)
+            historyLock.withLock {
+                db.withTransaction {
+                    if (sessionDao.byId(id)?.finishedAt == null) return@withTransaction
+                    sessionDao.removeLogs(id)
+                    sessionDao.clearPulse(id)
+                    sessionDao.removeFinished(id)
+                }
             }
         }
     }
 
     fun saveHistory(edit: HistoryEdit) {
         viewModelScope.launch {
-            db.withTransaction {
-                val old = sessionDao.byId(edit.session.id) ?: return@withTransaction
-                if (old.finishedAt == null) return@withTransaction
-                val logs = sessionDao.logsForSession(old.id).associateBy { it.id }
-                sessionDao.updateSession(edit.session.copy(minHr = old.minHr, avgHr = old.avgHr, maxHr = old.maxHr))
-                sessionDao.updateLogs(edit.logs.map { row ->
-                    val original = logs.getValue(row.id)
-                    row.copy(avgHr = original.avgHr, maxHr = original.maxHr, samples = original.samples)
-                })
+            historyLock.withLock {
+                db.withTransaction {
+                    val old = sessionDao.byId(edit.session.id) ?: return@withTransaction
+                    if (old.finishedAt == null) return@withTransaction
+                    val logs = sessionDao.logsForSession(old.id).associateBy { it.id }
+                    val shift = edit.session.startedAt - old.startedAt
+                    if (shift != 0L) sessionDao.shiftPulse(old.id, shift)
+                    sessionDao.updateSession(old.copy(date = edit.session.date, durationMin = edit.session.durationMin,
+                        startedAt = edit.session.startedAt, finishedAt = edit.session.finishedAt))
+                    sessionDao.updateLogs(edit.logs.map { row ->
+                        val original = logs.getValue(row.id)
+                        row.copy(avgHr = original.avgHr, maxHr = original.maxHr, samples = original.samples)
+                    })
+                }
             }
         }
     }
@@ -541,7 +595,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val access = HealthAccess(granted)
-            if (access.complete) lastRequestDenied = false
+            if (access.complete && granted.containsAll(HealthExport.permissions)) lastRequestDenied = false
             val state = HealthUi(
                 loaded = true, available = true, access = access,
                 error = if (lastRequestDenied) "Новых разрешений нет. Если системное окно не появляется, выбери FitPulse в настройках Health Connect." else null

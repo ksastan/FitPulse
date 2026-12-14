@@ -83,7 +83,11 @@ class TrainingService : Service(), ExerciseUpdateCallback, MessageClient.OnMessa
                 // Reattach after process death. Never take over another app's workout.
                 client.setUpdateCallback(this)
             }
-            else -> return finish("На часах уже идёт другая тренировка")
+            ExerciseTrackedStatus.OTHER_APP_IN_PROGRESS -> {
+                messages.sendMessage(phone, Link.BUSY, command.session.toString().toByteArray())
+                return finish("Запись уже идёт в другом приложении. Заверши её и нажми «Подключить»")
+            }
+            else -> return finish("Не удалось проверить состояние тренировки")
         }
         owned = true
         status(if (type == ExerciseType.WORKOUT) "Общий режим · ждём пульс" else "Часы подключены · ждём пульс")

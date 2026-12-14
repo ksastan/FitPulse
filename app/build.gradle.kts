@@ -14,8 +14,9 @@ android {
         applicationId = "com.fitpulse.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 6
+        versionName = "2.3.0"
     }
 
     buildTypes {
@@ -62,6 +63,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
     implementation("androidx.wear:wear-remote-interactions:1.1.0")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
 

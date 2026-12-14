@@ -44,6 +44,6 @@ class HealthAccessTest {
             "android.intent.category.HEALTH_PERMISSIONS" && it.parentNode.parentNode == system })
         val declared = elements("uses-permission").map { it.getAttribute("android:name") }
             .filter { it.startsWith("android.permission.health.") }.toSet()
-        assertEquals(HealthAccess().missing, declared)
+        assertEquals(HealthAccess().missing + com.fitpulse.app.health.HealthExport.permissions, declared)
     }
 }

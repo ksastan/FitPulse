@@ -9,6 +9,7 @@ object Link {
     const val STOP = "/fitpulse/stop"
     const val PULSE = "/fitpulse/pulse"
     const val STATUS = "/fitpulse/status"
+    const val BUSY = "/fitpulse/busy"
     const val MAX_BATCH = 256
 
     fun encode(session: Long, values: List<Reading>): ByteArray {

@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.fitpulse.app.health.HealthMetric
+import com.fitpulse.app.health.HealthExport
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import java.time.ZoneId
 fun WatchScreen(
     vm: AppViewModel,
     onLaunchHealthPermissions: () -> Unit,
+    onLaunchExportPermissions: () -> Unit,
     onOpenHealthSettings: () -> Unit
 ) {
     val ui by vm.healthUi.collectAsState()
@@ -56,7 +58,7 @@ fun WatchScreen(
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Текущий пульс передаёт FitPulse на Wear OS. Установи обе версии из одной сборки. Health Connect дополняет историю.",
+                "Запускай занятие только в FitPulse. Часы передают пульс напрямую. Samsung Health сможет прочитать итог через Health Connect.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
@@ -82,7 +84,7 @@ fun WatchScreen(
                             Text(
                                 when {
                                     ui.checking -> "Проверяю разрешения…"
-                                    ui.access.complete -> "Доступ разрешён"
+                                    ui.access.complete -> "Чтение разрешено"
                                     ui.access.enabled.isEmpty() -> "Требуется доступ к данным"
                                     else -> "Частичный доступ"
                                 },
@@ -104,7 +106,7 @@ fun WatchScreen(
                                 else -> "Нет свежего замера за 2 минуты. Проверь синхронизацию Samsung Health."
                             }, fontSize = 13.sp)
                         } else {
-                            Text("Для отслеживания пульса достаточно разрешить «Пульс». Остальные категории можно выбрать отдельно.", fontSize = 13.sp)
+                            Text("Для чтения истории пульса разреши «Пульс».", fontSize = 13.sp)
                         }
                         ui.error?.let {
                             Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.error,
@@ -122,6 +124,19 @@ fun WatchScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (ui.available) item {
+            SectionCard("Запись в Health Connect") {
+                val granted = ui.access.granted
+                val ready = granted.containsAll(HealthExport.permissions)
+                Text(if (ready) "После завершения FitPulse сохранит вид занятия, длительность и замеры пульса."
+                    else "Разреши FitPulse записывать тренировки и пульс после завершения занятия.", fontSize = 13.sp)
+                if (!ready) Button(onClick = onLaunchExportPermissions, enabled = !ui.checking,
+                    modifier = Modifier.fillMaxWidth()) { Text("Разрешить запись") }
+                Text("В разрешениях Health Connect для Samsung Health включи чтение тренировок и пульса.",
+                    fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             }
         }
 
@@ -147,7 +162,7 @@ fun WatchScreen(
                 }
             }
             if (HealthMetric.EXERCISE in ui.access) item {
-                SectionCard("Тренировки с часов (30 дней)") {
+                SectionCard("Тренировки в Health Connect (30 дней)") {
                     if (ui.workouts.isEmpty()) {
                         Text(
                             "Нет записанных сессий. Запусти «Силовая тренировка» или «Теннис» на часах — запись появится здесь.",
@@ -182,21 +197,21 @@ fun WatchScreen(
         item {
             SectionCard("Как подключить часы") {
                 Text(
-                    "1. Сопряги часы с телефоном через Galaxy Wearable. Убедись, что пульс виден в Samsung Health.",
+                    "1. Сопряги часы с телефоном через Galaxy Wearable. Установи FitPulse из одной сборки на телефон и часы.",
                     fontSize = 13.sp
                 )
                 Text(
-                    "2. В Samsung Health открой Настройки (⋮) → «Health Connect» и разреши запись пульса и других нужных данных.",
+                    "2. Открой FitPulse на часах и разреши доступ к датчикам и активности.",
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Text(
-                    "3. Нажми «Разрешить доступ». Если диалог не открылся, выбери «Настройки Health Connect» → «Разрешения для приложений» → FitPulse.",
+                    "3. Для экспорта нажми «Разрешить запись». Если диалог не открылся, выбери «Настройки Health Connect» → «Разрешения для приложений» → FitPulse.",
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Text(
-                    "4. Разреши чтение пульса и вернись в FitPulse. Приложение проверит доступ автоматически.",
+                    "4. Запусти занятие на телефоне. После завершения проверь статус в «Истории».",
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 6.dp)
                 )

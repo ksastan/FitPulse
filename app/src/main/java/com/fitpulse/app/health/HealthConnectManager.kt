@@ -1,6 +1,8 @@
 package com.fitpulse.app.health
 
 import android.content.Context
+import com.fitpulse.app.data.LiveHr
+import com.fitpulse.app.data.WorkoutSessionEntity
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -39,6 +41,13 @@ class HealthConnectManager(private val context: Context) {
     fun isAvailable(): Boolean = sdkStatus() == HealthConnectClient.SDK_AVAILABLE
 
     suspend fun grantedPermissions(): Set<String> = c().permissionController.getGrantedPermissions()
+
+    suspend fun export(session: WorkoutSessionEntity, points: List<LiveHr>): String {
+        if (!isAvailable()) return HealthExport.FAILED
+        return HealthExport.send(session, points, grantedPermissions()) { records ->
+            c().insertRecords(records)
+        }
+    }
 
     // ─────────── Пульс ───────────
 

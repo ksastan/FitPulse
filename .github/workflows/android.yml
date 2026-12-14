@@ -27,7 +27,7 @@ jobs:
         with:
           packages: "platforms;android-35 build-tools;34.0.0 platform-tools"
       - name: Test, lint and build
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assemblePreview assembleRelease
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug :app:assembleDebugAndroidTest assembleDebug assemblePreview assembleRelease
       - name: Check database migration
         run: python3 ci/migration_test.py
       - uses: actions/upload-artifact@v4
@@ -48,6 +48,12 @@ jobs:
           name: FitPulse-preview
           path: app/build/outputs/apk/preview/app-preview.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitPulse-androidTest
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 1
       - name: Check phone and watch signatures and prepare pairs
         run: |
           set -euo pipefail
@@ -106,12 +112,16 @@ jobs:
         with:
           name: FitPulse-preview
           path: app/build/outputs/apk/preview
+      - uses: actions/download-artifact@v4
+        with:
+          name: FitPulse-androidTest
+          path: test-apk
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           packages: "platform-tools emulator"
       - name: Enable hardware acceleration for the emulator
         run: sudo chown "$(id -un)" /dev/kvm
-      - name: Check permission request and settings on Android 15
+      - name: Check Plan navigation and Health Connect read and write on Android 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35

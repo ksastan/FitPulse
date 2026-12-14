@@ -65,7 +65,9 @@ data class WorkoutSessionEntity(
     val durationMin: Int = 0,
     val minHr: Int? = null,           // пульс за тренировку (с часов, Health Connect)
     val avgHr: Int? = null,
-    val maxHr: Int? = null
+    val maxHr: Int? = null,
+    val exportKey: String? = null,
+    val exportState: String? = null
 )
 
 /** Записанный подход. Хранит снимок имени упражнения (учитывает замену на альтернативу). */
@@ -165,6 +167,12 @@ interface SessionDao {
     @Query("SELECT * FROM live_hr WHERE sessionId=:id ORDER BY time DESC LIMIT 1")
     suspend fun latestPulse(id: Long): LiveHr?
 
+    @Query("UPDATE live_hr SET time = time + :shift WHERE sessionId = :id")
+    suspend fun shiftPulse(id: Long, shift: Long)
+
+    @Query("DELETE FROM live_hr WHERE sessionId IN (SELECT id FROM workout_sessions WHERE finishedAt < :before)")
+    suspend fun expirePulse(before: Long)
+
     @Query("DELETE FROM live_hr WHERE sessionId=:id")
     suspend fun clearPulse(id: Long)
 
@@ -225,7 +233,7 @@ interface BodyWeightDao {
         SetLogEntity::class,
         BodyWeightEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FitPulseDatabase : RoomDatabase() {
@@ -260,6 +268,12 @@ abstract class FitPulseDatabase : RoomDatabase() {
                     .addMigrations(object : androidx.room.migration.Migration(2, 3) {
                         override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                             db.execSQL("CREATE TABLE live_hr (sessionId INTEGER NOT NULL, time INTEGER NOT NULL, bpm INTEGER NOT NULL, PRIMARY KEY(sessionId, time))")
+                        }
+                    })
+                    .addMigrations(object : androidx.room.migration.Migration(3, 4) {
+                        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            db.execSQL("ALTER TABLE workout_sessions ADD COLUMN exportKey TEXT")
+                            db.execSQL("ALTER TABLE workout_sessions ADD COLUMN exportState TEXT")
                         }
                     })
                     .build()

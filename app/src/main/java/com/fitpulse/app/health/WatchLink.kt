@@ -55,6 +55,9 @@ class PulseListener : WearableListenerService() {
                         val tennis = db.exerciseDao().dayById(session.dayId)?.type == "TENNIS"
                         messages.sendMessage(event.sourceNodeId, Link.START, Command(session.startedAt, tennis).encode())
                     }
+                    Link.BUSY -> if (session != null && event.data.decodeToString() == token.toString()) {
+                        dao.updateSession(session.copy(exportState = HealthExport.BUSY))
+                    }
                     Link.STATUS -> {
                         val data = event.data.decodeToString()
                         if (session != null && data.startsWith("$token/")) WatchLink.status.value = data.substringAfter('/')

@@ -5,6 +5,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import com.fitpulse.app.health.HealthExport
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
@@ -32,10 +38,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.health.connect.client.PermissionController
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import androidx.health.connect.client.HealthConnectClient
 import com.fitpulse.app.ui.AiScreen
 import com.fitpulse.app.ui.FitPulseTheme
@@ -55,8 +57,9 @@ class MainActivity : ComponentActivity() {
             vm.permissionResult(it)
         }
 
-    private fun requestAccess() {
-        val missing = vm.healthUi.value.access.missing
+    private fun requestAccess(write: Boolean = false) {
+        val access = vm.healthUi.value.access
+        val missing = if (write) HealthExport.permissions - access.granted else access.missing
         if (missing.isEmpty()) return
         try {
             healthPermissionsLauncher.launch(missing)
@@ -94,7 +97,8 @@ class MainActivity : ComponentActivity() {
             FitPulseTheme {
                 FitPulseApp(
                     vm = vm,
-                    onLaunchHealthPermissions = ::requestAccess,
+                    onLaunchHealthPermissions = { requestAccess() },
+                    onLaunchExportPermissions = { requestAccess(true) },
                     onOpenHealthSettings = ::openHealthSettings
                 )
             }
@@ -116,11 +120,16 @@ private val tabs = listOf(
 private fun FitPulseApp(
     vm: AppViewModel,
     onLaunchHealthPermissions: () -> Unit,
+    onLaunchExportPermissions: () -> Unit,
     onOpenHealthSettings: () -> Unit
 ) {
-    val navController = rememberNavController()
-    val backStack by navController.currentBackStackEntryAsState()
-    val current = backStack?.destination?.route
+    // Tabs are peers. Neither a workout nor the watch screen belongs to the Plan back stack.
+    var tabRoute by rememberSaveable { mutableStateOf("plan") }
+    var watch by rememberSaveable { mutableStateOf(false) }
+    val state = rememberSaveableStateHolder()
+    BackHandler(enabled = watch || tabRoute != "plan") {
+        if (watch) watch = false else tabRoute = "plan"
+    }
 
     Scaffold(
         topBar = {
@@ -131,12 +140,9 @@ private fun FitPulseApp(
                     Text("программа · журнал · прогресс", fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = {
-                    if (current == "watch") navController.popBackStack()
-                    else navController.navigate("watch") { launchSingleTop = true }
-                }) {
+                TextButton(onClick = { watch = !watch }) {
                     Icon(Icons.Outlined.Watch, null)
-                    Text(if (current == "watch") "Назад" else "Часы")
+                    Text(if (watch) "Назад" else "Часы")
                 }
             }
         },
@@ -144,15 +150,10 @@ private fun FitPulseApp(
             NavigationBar(containerColor = androidx.compose.ui.graphics.Color(0xFF151B23)) {
                 tabs.forEach { tab ->
                     NavigationBarItem(
-                        selected = current == tab.route,
+                        selected = !watch && tabRoute == tab.route,
                         onClick = {
-                            // Close the transient screen before Navigation saves a tab stack.
-                            if (current == "watch") navController.popBackStack()
-                            if (navController.currentDestination?.route != tab.route) navController.navigate(tab.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                            watch = false
+                            tabRoute = tab.route
                         },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) }
@@ -161,24 +162,18 @@ private fun FitPulseApp(
             }
         }
     ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = "plan",
-            modifier = Modifier.padding(padding)
-        ) {
-            composable("plan") {
-                PlanScreen(
-                    vm = vm,
-                    onStartWorkout = {
-                        navController.navigate("workout") { launchSingleTop = true }
-                    }
-                )
+        Box(Modifier.padding(padding)) {
+            val route = if (watch) "watch" else tabRoute
+            state.SaveableStateProvider(route) {
+                when (route) {
+                    "plan" -> PlanScreen(vm) { tabRoute = "workout" }
+                    "workout" -> WorkoutScreen(vm)
+                    "progress" -> ProgressScreen(vm)
+                    "history" -> ProgressScreen(vm, history = true)
+                    "watch" -> WatchScreen(vm, onLaunchHealthPermissions, onLaunchExportPermissions, onOpenHealthSettings)
+                    "ai" -> AiScreen(vm)
+                }
             }
-            composable("workout") { WorkoutScreen(vm) }
-            composable("progress") { ProgressScreen(vm) }
-            composable("history") { ProgressScreen(vm, history = true) }
-            composable("watch") { WatchScreen(vm, onLaunchHealthPermissions, onOpenHealthSettings) }
-            composable("ai") { AiScreen(vm) }
         }
     }
 }

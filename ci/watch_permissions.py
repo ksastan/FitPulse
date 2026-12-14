@@ -1,4 +1,4 @@
-"""Fresh emulator only. Confirm that tapping the Compose button opens the Android health UI."""
+"""Disposable API 35 emulator only. Check tabs, history, permissions and real Health Connect IO."""
 import re
 import subprocess
 import time
@@ -9,7 +9,7 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=30)
 
 
-def tap(package, label):
+def tap(package, label, scroll=False):
     nodes = []
     for _ in range(8):
         dump = adb("shell", "uiautomator", "dump", "/sdcard/fitpulse.xml")
@@ -24,6 +24,8 @@ def tap(package, label):
                 adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
                 print("Tapped", label, flush=True)
                 return
+        if scroll:
+            adb("shell", "input", "swipe", "500", "1650", "500", "900", "250")
         time.sleep(1)
     raise AssertionError((label, [node["text"] for node in nodes]))
 
@@ -51,6 +53,16 @@ for variant, package in [("debug", "com.fitpulse.app"), ("preview", "com.fitpuls
     tap(package, "Начать теннис")
     tap(package, "Завершить тренировку")
     tap(package, "Завершить")
+    tap(package, "План")
+    # Start directly from Plan, finish, then verify the actual Plan controls return.
+    tap(package, "Начать тренировку", scroll=True)
+    tap(package, "Завершить тренировку")
+    tap(package, "Завершить")
+    tap(package, "План")
+    time.sleep(0.5)
+    adb("shell", "input", "swipe", "500", "700", "500", "1900", "250")
+    tap(package, "Изменить")
+    tap(package, "Готово")
     tap(package, "История")
     tap(package, "Изменить")
     tap(package, "Сохранить")
@@ -60,6 +72,23 @@ for variant, package in [("debug", "com.fitpulse.app"), ("preview", "com.fitpuls
     tap(package, "Разрешить доступ")
     expect_health_screen()
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap(package, "Разрешить запись", scroll=True)
+    expect_health_screen()
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(0.5)
+    adb("shell", "input", "swipe", "500", "700", "500", "1900", "250")
     tap(package, "Настройки Health Connect")
     expect_health_screen()
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
+
+# Only grant permissions on the temporary CI emulator, after testing the user-facing dialogs.
+for permission in ["READ_EXERCISE", "READ_HEART_RATE", "WRITE_EXERCISE", "WRITE_HEART_RATE"]:
+    adb("shell", "pm", "grant", "com.fitpulse.app", "android.permission.health." + permission)
+adb("install", "test-apk/app-debug-androidTest.apk")
+result = subprocess.check_output([
+    "adb", "shell", "am", "instrument", "-w",
+    "com.fitpulse.app.test/androidx.test.runner.AndroidJUnitRunner"
+], text=True, timeout=120)
+print(result, flush=True)
+if "OK (1 test)" not in result:
+    raise AssertionError("Health Connect round trip did not pass")
