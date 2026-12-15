@@ -1,5 +1,14 @@
 package com.fitpulse.app.vm
 
+import com.fitpulse.app.health.PulseProfile
+import com.fitpulse.app.health.pulseProfile
+import com.fitpulse.app.health.ActivityEntry
+import com.fitpulse.app.health.RECOVERY_MS
+import com.fitpulse.app.health.SAMPLE_SLOP
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 import com.fitpulse.link.WorkoutTimer
 import com.fitpulse.link.Phase
 import com.fitpulse.link.signalRestComplete
@@ -239,6 +248,7 @@ class AppViewModel @JvmOverloads constructor(
         val timer: WorkoutTimer = WorkoutTimer(startedAt),
         val activeIndex: Int? = null,
         val nextIndex: Int? = null,
+        val recoveryUntil: Long? = null,
         val saving: Boolean = false
     )
 
@@ -446,22 +456,37 @@ class AppViewModel @JvmOverloads constructor(
         }
     }
 
-    fun finishWorkout(end: Long, effort: Int?, gameNote: String?) {
+    private var recoveryWait: CompletableDeferred<Unit>? = null
+
+    fun finishRecovery() {
+        recoveryWait?.complete(Unit)
+    }
+
+    fun finishWorkout(end: Long, effort: Int?, gameNote: String?, measureRecovery: Boolean = false) {
         val w = _workout.value ?: return
         if (w.activeIndex != null || w.saving) return
-        _workout.value = w.copy(saving = true)
+        val until = end + RECOVERY_MS + SAMPLE_SLOP
+        val wait = if (measureRecovery && System.currentTimeMillis() < until) CompletableDeferred<Unit>() else null
+        recoveryWait = wait
+        changeTimer(w.copy(saving = true, recoveryUntil = wait?.let { until }),
+            WorkoutTimer(w.startedAt, Phase.IDLE, end))
         viewModelScope.launch {
+            if (wait != null) {
+                withTimeoutOrNull((until - System.currentTimeMillis()).coerceAtLeast(1)) { wait.await() }
+                recoveryWait = null
+            }
             WatchLink.stop(getApplication(), w.startedAt)
             if (sessionDao.latestPulse(w.sessionId) != null) delay(1500)
             val finished = db.withTransaction {
                 val session = sessionDao.byId(w.sessionId) ?: return@withTransaction null
-                val points = sessionDao.pulse(w.sessionId, w.startedAt, end).map { Instant.ofEpochMilli(it.time) to it.bpm }
-                val state = HealthExport.initialState(session.exportState == HealthExport.BUSY, points.isNotEmpty())
+                val points = sessionDao.pulse(w.sessionId, w.startedAt, until + 1).map { Instant.ofEpochMilli(it.time) to it.bpm }
+                val state = HealthExport.initialState(session.exportState == HealthExport.BUSY, points.any { it.first.toEpochMilli() < end })
                 val done = session.copy(finishedAt = end,
-                    effort = effort?.takeIf { w.sport.cardio && it in 1..10 },
+                    effort = effort?.takeIf { it in 1..10 },
                     gameNote = gameNote?.trim()?.take(240)?.takeIf { w.sport.cardio && it.isNotEmpty() }, durationMin = ((end - w.startedAt) / 60000).toInt(),
                     exportKey = UUID.randomUUID().toString(), exportState = state)
                 val result = savePulse(done, points)
+                sessionDao.clearRecovery(w.sessionId, end)
                 if (state == HealthExport.BUSY) sessionDao.clearPulse(w.sessionId)
                 result
             }
@@ -508,11 +533,15 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     private suspend fun savePulse(session: WorkoutSessionEntity, points: List<Pair<Instant, Int>>): WorkoutSessionEntity {
-        val bpm = points.map { it.second }
-        val result = if (bpm.isEmpty() || session.avgHr != null) session else
-            session.copy(minHr = bpm.min(), avgHr = bpm.average().toInt(), maxHr = bpm.max())
+        val end = requireNotNull(session.finishedAt)
+        val bpm = points.filter { it.first.toEpochMilli() < end }.map { it.second }
         val logs = sessionDao.logsForSession(session.id)
-        sessionDao.updateLogs(logs.map { if (session.finishedAt != null && session.avgHr != null && it.avgHr != null) it else it.withPulse(points) })
+        val profile = PulseProfile.decode(session.pulseSummary).supplementedBy(
+            pulseProfile(session.startedAt, end, points, logs))
+        val updated = session.copy(pulseSummary = profile.encode())
+        val result = if (bpm.isEmpty() || session.avgHr != null) updated else
+            updated.copy(minHr = bpm.min(), avgHr = bpm.average().toInt(), maxHr = bpm.max())
+        sessionDao.updateLogs(logs.map { if (session.avgHr != null && it.avgHr != null) it else it.withPulse(points) })
         sessionDao.updateSession(result)
         return result
     }
@@ -551,7 +580,7 @@ class AppViewModel @JvmOverloads constructor(
                 }
                 val id = _workout.value?.sessionId ?: continue
                 val point = sessionDao.latestPulse(id)
-                val w = _workout.value?.takeIf { it.sessionId == id && !it.saving } ?: continue
+                val w = _workout.value?.takeIf { it.sessionId == id && (!it.saving || it.recoveryUntil != null) } ?: continue
                 val now = System.currentTimeMillis()
                 val sample = point?.let { Reading(it.time, it.bpm) }
                 val hr = sample?.current(now, w.timer.since)
@@ -583,6 +612,7 @@ class AppViewModel @JvmOverloads constructor(
                     val shift = edit.session.startedAt - old.startedAt
                     if (shift != 0L) sessionDao.shiftPulse(old.id, shift)
                     sessionDao.updateSession(old.copy(effort = edit.session.effort, gameNote = edit.session.gameNote,
+                        pulseSummary = old.pulseSummary.takeIf { old.durationMin == edit.session.durationMin },
                         date = edit.session.date, durationMin = edit.session.durationMin,
                         startedAt = edit.session.startedAt, finishedAt = edit.session.finishedAt))
                     sessionDao.updateLogs(edit.logs.map { row ->
@@ -601,6 +631,38 @@ class AppViewModel @JvmOverloads constructor(
     val allLogs: StateFlow<List<SetLogEntity>> =
         sessionDao.allLogsFlow().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     val bodyWeight = bodyWeightDao.allFlow().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    // External records are read on demand. Nothing from this query is written to Room.
+    suspend fun analyticsProfiles(
+        entries: List<ActivityEntry>, local: List<WorkoutSessionEntity>, logs: List<SetLogEntity>,
+        allowPulse: Boolean
+    ): Map<ActivityEntry, PulseProfile> = withContext(Dispatchers.IO) {
+        val byId = local.associateBy { it.id }
+        val bySession = logs.groupBy { it.sessionId }
+        val now = System.currentTimeMillis()
+        entries.associateWith { row ->
+            ensureActive()
+            val id = row.localId
+            val start = row.start.toEpochMilli()
+            val end = row.end.toEpochMilli()
+            val next = entries.asSequence().filter { it.start > row.start }.minOfOrNull { it.start.toEpochMilli() }
+            val until = minOf(now, end + RECOVERY_MS + SAMPLE_SLOP, next?.minus(1) ?: Long.MAX_VALUE).coerceAtLeast(end)
+            val sets = bySession[id].orEmpty()
+            var profile = PulseProfile.decode(byId[id]?.pulseSummary)
+            if (id != null && profile.coverage == 0L) {
+                val points = sessionDao.pulse(id, start, end).map { Instant.ofEpochMilli(it.time) to it.bpm }
+                profile = profile.supplementedBy(pulseProfile(start, end, points, sets, until))
+            }
+            val incomplete = profile.coverage < (end - start) * 0.9
+            val needsRecovery = (until >= end + 60_000 && profile.recovery?.at60 == null) ||
+                (until >= end + RECOVERY_MS && profile.recovery?.at120 == null)
+            if (allowPulse && (incomplete || needsRecovery)) {
+                val points = health.hrSamples(row.start, Instant.ofEpochMilli(until + 1))
+                profile = profile.supplementedBy(pulseProfile(start, end, points, sets, until))
+            }
+            profile
+        }
+    }
 
     fun logBodyWeight(kg: Double) {
         viewModelScope.launch {

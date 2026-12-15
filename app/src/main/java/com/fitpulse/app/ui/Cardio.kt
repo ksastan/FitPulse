@@ -39,9 +39,9 @@ class Feedback(initialEffort: Int? = null, initialNote: String = "") {
 }
 
 @Composable
-fun CardioFields(feedback: Feedback) {
-    Text("Насколько тяжело было? (необязательно)", Modifier.padding(top = 12.dp))
-    Text("1 — очень легко, 10 — максимум", fontSize = 13.sp)
+fun EffortFields(feedback: Feedback, showNote: Boolean) {
+    Text("Усилие за всю тренировку · RPE", Modifier.padding(top = 12.dp))
+    Text("1 — очень легко, 10 — максимум. Можно пропустить.", fontSize = 13.sp)
     (1..10).chunked(5).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             row.forEach { value ->
@@ -54,7 +54,7 @@ fun CardioFields(feedback: Feedback) {
             }
         }
     }
-    OutlinedTextField(feedback.note, { feedback.note = it.take(240) },
+    if (showNote) OutlinedTextField(feedback.note, { feedback.note = it.take(240) },
         label = { Text("Заметка для себя") }, placeholder = { Text("Парная игра, 6:4, 7:5") },
         maxLines = 3, modifier = Modifier.fillMaxWidth())
 }

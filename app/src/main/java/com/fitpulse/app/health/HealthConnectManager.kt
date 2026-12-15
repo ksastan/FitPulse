@@ -90,6 +90,8 @@ class HealthConnectManager(private val context: Context) {
             token = page.pageToken
         } while (token != null)
         result.distinctBy { it.first }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         emptyList()
     }

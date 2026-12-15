@@ -111,6 +111,11 @@ def check_ui(variant, package):
     tap(package, "30 дней")
     tap(package, "Показать тренировки")
     tap(package, "Свернуть")
+    tap(package, "Аналитика")
+    tap(package, "30 дней")
+    tap(package, "Указать максимальную ЧСС", scroll=True)
+    tap(package, "Отмена")
+    tap(package, "Обзор")
     tap(package, "Часы")
     tap(package, "Разрешить доступ")
     check_health_screen(package)
@@ -149,7 +154,7 @@ def check_health_provider():
 
     folder = Path("timer-screenshots")
     folder.mkdir(exist_ok=True)
-    for phase in ["set", "rest", "ready"]:
+    for phase in ["set", "rest", "ready", "analytics", "zones"]:
         image = subprocess.check_output(["adb", "exec-out", "run-as", "com.fitpulse.app",
                                          "cat", f"files/timer-{phase}.png"], timeout=30)
         if not image.startswith(b"\x89PNG"):

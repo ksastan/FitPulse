@@ -1,5 +1,7 @@
 package com.fitpulse.app.health
 
+import kotlin.math.roundToInt
+
 import androidx.health.connect.client.records.ExerciseSessionRecord as Exercise
 import com.fitpulse.app.data.WorkoutSessionEntity
 import com.fitpulse.app.data.activitySport
@@ -42,7 +44,7 @@ fun activityLabel(type: Int): String = when (type) {
 data class ActivityEntry(
     val type: Int, val start: Instant, val end: Instant, val minutes: Int,
     val avgHr: Int?, val maxHr: Int?, val effort: Int? = null,
-    val external: WatchWorkout? = null
+    val external: WatchWorkout? = null, val localId: Long? = null
 ) {
     val label get() = if (external == null && type == Sport.CARDIO.healthType) Sport.CARDIO.title else activityLabel(type)
 
@@ -61,7 +63,7 @@ data class ActivitySummary(val entries: List<ActivityEntry>, val activeDays: Int
     val minutes = entries.sumOf { it.minutes }
     val bySport = entries.groupBy { it.label }
     val rated = entries.filter { it.effort != null }
-    val load = rated.sumOf { it.minutes * requireNotNull(it.effort) }
+    val load = rated.sumOf { requireNotNull(it.sessionRpe) }.roundToInt()
 }
 
 fun activitySummary(
@@ -75,7 +77,7 @@ fun activitySummary(
         val end = Instant.ofEpochMilli(s.finishedAt ?: return@mapNotNull null)
         val start = Instant.ofEpochMilli(s.startedAt)
         if (start < from || end > now || end <= start) return@mapNotNull null
-        ActivityEntry(s.activitySport.healthType, start, end, s.durationMin, s.avgHr, s.maxHr, s.effort)
+        ActivityEntry(s.activitySport.healthType, start, end, s.durationMin, s.avgHr, s.maxHr, s.effort, localId = s.id)
     }.toMutableList()
     val seen = mutableSetOf<String>()
     for (w in workouts) {

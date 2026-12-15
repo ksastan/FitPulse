@@ -73,7 +73,8 @@ data class WorkoutSessionEntity(
     val sport: String? = null,
     val planName: String? = null,
     val effort: Int? = null,
-    val gameNote: String? = null
+    val gameNote: String? = null,
+    val pulseSummary: String? = null
 )
 
 val WorkoutSessionEntity.activitySport: Sport
@@ -187,6 +188,9 @@ interface SessionDao {
     @Query("DELETE FROM live_hr WHERE sessionId IN (SELECT id FROM workout_sessions WHERE finishedAt < :before)")
     suspend fun expirePulse(before: Long)
 
+    @Query("DELETE FROM live_hr WHERE sessionId=:id AND time>=:end")
+    suspend fun clearRecovery(id: Long, end: Long)
+
     @Query("DELETE FROM live_hr WHERE sessionId=:id")
     suspend fun clearPulse(id: Long)
 
@@ -247,7 +251,7 @@ interface BodyWeightDao {
         SetLogEntity::class,
         BodyWeightEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class FitPulseDatabase : RoomDatabase() {
@@ -301,6 +305,11 @@ abstract class FitPulseDatabase : RoomDatabase() {
                         override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                             db.execSQL("ALTER TABLE workout_sessions ADD COLUMN effort INTEGER")
                             db.execSQL("ALTER TABLE workout_sessions ADD COLUMN gameNote TEXT")
+                        }
+                    })
+                    .addMigrations(object : androidx.room.migration.Migration(6, 7) {
+                        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            db.execSQL("ALTER TABLE workout_sessions ADD COLUMN pulseSummary TEXT")
                         }
                     })
                     .build()

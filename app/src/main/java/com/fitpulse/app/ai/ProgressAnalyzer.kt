@@ -149,7 +149,7 @@ class ProgressAnalyzer(
             val summary = activitySummary(allSessions, external.orEmpty(), days)
             appendLine("$days дней: занятий ${summary.entries.size}, активных дней ${summary.activeDays}, ${summary.minutes} мин.")
             summary.bySport.forEach { (label, rows) -> appendLine("$label: ${rows.size}, всего ${rows.sumOf { it.minutes }} мин") }
-            if (summary.rated.isNotEmpty()) appendLine("Нагрузка (мин × усилие 1–10): ${summary.load} только за ${summary.rated.size} оценённых занятий.")
+            if (summary.rated.isNotEmpty()) appendLine("Session RPE (мин × усилие 1–10): ${summary.load} только за ${summary.rated.size} оценённых занятий.")
         }
         appendLine()
         appendLine(

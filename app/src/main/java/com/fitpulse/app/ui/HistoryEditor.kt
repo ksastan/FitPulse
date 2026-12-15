@@ -81,8 +81,8 @@ private fun HistoryDialog(session: WorkoutSessionEntity, logs: List<SetLogEntity
                 }) { Text("Дата · $date") }
                 OutlinedTextField(minutes, { minutes = it }, label = { Text("Длительность, мин") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                if (session.activitySport.cardio) CardioFields(feedback)
-                Text("Пульс и интервалы подходов сохранятся. План и уже отправленные данные Health Connect останутся прежними.", fontSize = 12.sp)
+                EffortFields(feedback, session.activitySport.cardio)
+                Text("Средний и пиковый пульс сохранятся. При изменении длительности зоны и восстановление потребуют исходных замеров. Health Connect не изменится.", fontSize = 12.sp)
                 rows.forEachIndexed { index, entry ->
                     Text("Подход ${index + 1}", color = MaterialTheme.colorScheme.primary)
                     OutlinedTextField(entry.name, { rows[index] = entry.copy(name = it) },

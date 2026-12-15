@@ -1,5 +1,7 @@
 package com.fitpulse.app.ui
 
+import androidx.compose.material3.Checkbox
+
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.fitpulse.link.WorkoutTimer
 import com.fitpulse.link.Phase
@@ -211,6 +213,24 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
         }
     }
 
+    w.recoveryUntil?.let { until ->
+        val left = (until - now).coerceIn(0L, 125_000L)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            SectionCard("Восстановление ЧСС") {
+                Text(if (left > 5_000) "Осталось до второго замера" else "Сохраняем измерения…")
+                Text(WorkoutTimer.clock(((left - 5_000).coerceAtLeast(0) + 999).toInt() / 1000),
+                    fontSize = 46.sp, fontWeight = FontWeight.Bold)
+                Text("♥ ${w.currentHr ?: "—"} уд/мин", fontSize = 22.sp, color = MaterialTheme.colorScheme.tertiary)
+                Text("Тренировка окончена. Оставь часы на руке до конца замера. Последние 5 секунд нужны для получения пульса.",
+                    Modifier.padding(vertical = 12.dp))
+                Text("Результат появится в «Прогресс → Аналитика».")
+                Button(onClick = vm::finishRecovery, enabled = left > 0,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Сохранить сейчас") }
+            }
+        }
+        return
+    }
+
     Column(Modifier.fillMaxSize()) {
         when (w.timer.phase) {
             Phase.SET, Phase.REST -> BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -260,18 +280,25 @@ private fun ActiveWorkout(vm: AppViewModel, w: AppViewModel.WorkoutState) {
     if (confirmFinish) {
         val feedback = remember { Feedback() }
         val stoppedAt = remember { System.currentTimeMillis() }
+        var recovery by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { confirmFinish = false },
             title = { Text("Завершить тренировку?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("Длительность и доступный пульс сохранятся в истории.")
-                    if (w.sport.cardio) CardioFields(feedback)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = recovery, onCheckedChange = { recovery = it })
+                        Text("Измерить восстановление ЧСС · 2 мин с часами", fontSize = 14.sp)
+                    }
+                    if (recovery && w.currentHr == null) Text("Нет свежего пульса. Без замеров результат недоступен.",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                    EffortFields(feedback, w.sport.cardio)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.finishWorkout(stoppedAt, feedback.effort, feedback.note)
+                    vm.finishWorkout(stoppedAt, feedback.effort, feedback.note, recovery)
                     confirmFinish = false
                 }) { Text("Завершить") }
             },

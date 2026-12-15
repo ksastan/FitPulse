@@ -1,5 +1,9 @@
 package com.fitpulse.app.ui
 
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.runtime.saveable.rememberSaveable
+
 import com.fitpulse.app.data.activitySport
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -43,8 +47,24 @@ import java.time.ZoneId
 
 @Composable
 fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
+    if (history) {
+        ProgressContent(vm, true)
+        return
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshHealth() }
+    var analytics by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = if (analytics) 1 else 0) {
+            Tab(selected = !analytics, onClick = { analytics = false }, text = { Text("Обзор") })
+            Tab(selected = analytics, onClick = { analytics = true }, text = { Text("Аналитика") })
+        }
+        if (analytics) AnalyticsScreen(vm) else ProgressContent(vm, false)
+    }
+}
+
+@Composable
+private fun ProgressContent(vm: AppViewModel, history: Boolean) {
     val sessions by vm.sessions.collectAsState()
-    if (!history) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshHealth() }
     val allLogs by vm.allLogs.collectAsState()
     val bodyWeight by vm.bodyWeight.collectAsState()
     val plan by vm.plan.collectAsState()
@@ -218,7 +238,7 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        s.effort?.let { Text("Нагрузка $it из 10", fontSize = 13.sp) }
+                        s.effort?.let { Text("Усилие · $it из 10", fontSize = 13.sp) }
                         s.gameNote?.let { Text(it, fontSize = 13.sp) }
                         val sessionLogs = completed.filter { it.sessionId == s.id }
                         HistoryActions(vm, s, sessionLogs)

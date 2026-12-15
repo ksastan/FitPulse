@@ -18,6 +18,14 @@ class SettingsStorage(context: Context) {
     val apiKey = MutableStateFlow(prefs.getString(KEY_KEY, "") ?: "")
     val model = MutableStateFlow(prefs.getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL)
 
+    val maxHr = MutableStateFlow(prefs.getInt("max_hr", 0).takeIf { it in 100..250 })
+
+    fun setMaxHr(value: Int?) {
+        require(value == null || value in 100..250)
+        prefs.edit().putInt("max_hr", value ?: 0).apply()
+        maxHr.value = value
+    }
+
     fun regular() = Schedule.parse(prefs.getString("regular", null)) ?: Schedule()
 
     fun schedule(date: java.time.LocalDate = java.time.LocalDate.now()): Schedule {

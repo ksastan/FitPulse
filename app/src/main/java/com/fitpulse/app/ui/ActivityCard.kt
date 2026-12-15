@@ -41,7 +41,7 @@ fun ActivityCard(sessions: List<WorkoutSessionEntity>, health: AppViewModel.Heal
             }
         }
         if (summary.rated.isNotEmpty()) {
-            Text("Нагрузка кардио · ${summary.load} усл. ед.", Modifier.padding(top = 8.dp))
+            Text("Session RPE · ${summary.load} усл. ед.", Modifier.padding(top = 8.dp))
             Text("Минуты × усилие. С оценкой · ${summary.rated.size}", fontSize = 12.sp)
         }
         val source = when {

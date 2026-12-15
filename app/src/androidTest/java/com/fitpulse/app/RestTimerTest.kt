@@ -1,5 +1,15 @@
 package com.fitpulse.app
 
+import com.fitpulse.app.health.PulseProfile
+import com.fitpulse.app.health.pulseProfile
+import com.fitpulse.app.health.activitySummary
+import com.fitpulse.app.ui.AnalyticsScreen
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.Surface
+import java.time.Instant
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -81,6 +91,54 @@ class RestTimerTest {
                             assertEquals(Phase.SET, workout.value?.timer?.phase)
                             vm.cancelSet()
                             assertEquals(Phase.IDLE, workout.value?.timer?.phase)
+                        }
+                        if (activity != null) {
+                            // Disposable CI emulator. Test early completion of the optional observation window.
+                            val end = System.currentTimeMillis()
+                            withContext(Dispatchers.Main) {
+                                vm.finishWorkout(end, 7, null, measureRecovery = true)
+                                assertEquals(end + 125_000, workout.value?.recoveryUntil)
+                            }
+                            dao.addPulse(listOf(LiveHr(session, end + 1, 200)))
+                            withContext(Dispatchers.Main) { vm.finishRecovery() }
+                            workout.first { it == null }
+                            val finished = requireNotNull(dao.byId(session))
+                            assertEquals(end, finished.finishedAt)
+                            assertEquals(7, finished.effort)
+                            assertEquals(146, finished.maxHr)
+                            assertTrue(dao.pulse(session, end, end + 100).isEmpty())
+                            assertTrue(PulseProfile.decode(finished.pulseSummary).coverage > 0)
+
+                            val matchEnd = end - 7_200_000L
+                            val matchStart = matchEnd - 3_600_000L
+                            val points = (0..720).map { i ->
+                                Instant.ofEpochMilli(matchStart + i * 5000L) to
+                                    listOf(113, 127, 144, 156, 173, 151)[minOf(5, i / 120)]
+                            } + listOf(Instant.ofEpochMilli(matchEnd + 60_000) to 127,
+                                Instant.ofEpochMilli(matchEnd + 120_000) to 109)
+                            val profile = pulseProfile(matchStart, matchEnd, points)
+                            dao.insertSession(WorkoutSessionEntity(dayId = 2, date = "2026-12-14",
+                                startedAt = matchStart, finishedAt = matchEnd, durationMin = 60,
+                                sport = "TENNIS", effort = 7, pulseSummary = profile.encode()))
+                            val saved = vm.sessions.first { it.size == 2 }
+                            val entries = activitySummary(saved, emptyList(), 7).entries
+                            val profiles = vm.analyticsProfiles(entries, saved, emptyList(), allowPulse = false)
+                            assertEquals(24, profiles.getValue(entries.last()).recovery?.drop60)
+                            assertEquals(42, profiles.getValue(entries.last()).recovery?.drop120)
+                            val list = LazyListState()
+                            withContext(Dispatchers.Main) {
+                                vm.settings.maxHr.value = 190
+                                vm.refreshHealth()
+                                activity.setContent {
+                                    FitPulseTheme {
+                                        Surface(Modifier.systemBarsPadding()) { AnalyticsScreen(vm, list) }
+                                    }
+                                }
+                            }
+                            vm.healthUi.first { it.loaded && !it.checking && !it.loading }
+                            snapshot("analytics")
+                            withContext(Dispatchers.Main) { list.scrollToItem(2) }
+                            snapshot("zones")
                         }
                     }
                 } finally {
