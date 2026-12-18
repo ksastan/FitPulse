@@ -1,5 +1,7 @@
 package com.fitpulse.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,6 +66,10 @@ fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
 
 @Composable
 private fun ProgressContent(vm: AppViewModel, history: Boolean) {
+    val importMessage by vm.importMessage.collectAsState()
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) vm.importHistory(it)
+    }
     val sessions by vm.sessions.collectAsState()
     val allLogs by vm.allLogs.collectAsState()
     val bodyWeight by vm.bodyWeight.collectAsState()
@@ -216,9 +222,13 @@ private fun ProgressContent(vm: AppViewModel, history: Boolean) {
         }
         if (history) item {
             SectionCard("История тренировок") {
+                if (importMessage.isNotEmpty()) Text(importMessage, fontSize = 14.sp)
                 if (finished.isEmpty()) {
+                    TextButton(onClick = { importFile.launch(arrayOf("*/*")) }) {
+                        Text("Перенести журнал из файла FitPulse")
+                    }
                     Text(
-                        "Ещё нет завершённых тренировок.",
+                        "Выбери свой файл fitpulse-history.json до первой тренировки и записи веса.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -1,5 +1,6 @@
 """Disposable API 35 emulator only. Check tabs, history, permissions and real Health Connect IO."""
 import re
+import tempfile
 from pathlib import Path
 import subprocess
 import time
@@ -127,6 +128,22 @@ def check_ui(variant, package):
     check_health_screen(package, go_back=False)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
 
+def check_update():
+    # A synthetic session remains after check_ui deletes one of two workouts.
+    with tempfile.TemporaryDirectory() as folder:
+        def snapshot(name):
+            dest = Path(folder) / name
+            subprocess.run(["python3", "tools/transfer_history.py", "--package", "com.fitpulse.app.preview",
+                            "--output", str(dest)], input="yes\n", text=True, timeout=60, check=True)
+            return dest.read_bytes()
+
+        before = snapshot("before.json")
+        adb("install", "-r", "app/build/outputs/apk/preview/app-preview.apk")
+        if before != snapshot("after.json"):
+            raise AssertionError("Journal changed on reinstall")
+        print("Same-signature reinstall preserved the exported journal", flush=True)
+
+
 def check_health_provider():
     # Only grant permissions on the temporary CI emulator, after testing the user-facing dialogs.
     for permission in ["READ_EXERCISE", "READ_HEART_RATE", "WRITE_EXERCISE", "WRITE_HEART_RATE"]:
@@ -146,8 +163,8 @@ def check_health_provider():
     # Each UI suite launches MainActivity once in its own instrumentation process.
     # A second launch in the same process can reuse a finishing Android 15 task.
     timer = "com.fitpulse.app.RestTimerTest"
-    if "OK (2 tests)" not in instrument("-e", "notClass", timer):
-        raise AssertionError("Health Connect or program persistence tests did not pass")
+    if "OK (3 tests)" not in instrument("-e", "notClass", timer):
+        raise AssertionError("Health Connect, journal transfer or program persistence tests did not pass")
     adb("shell", "am", "force-stop", "com.fitpulse.app")
     if not re.search(r"OK \(1 tests?\)", instrument("-e", "class", timer, "-e", "captureTimers", "true")):
         raise AssertionError("Rest timer test did not pass")
@@ -167,5 +184,6 @@ time.sleep(15)
 try:
     check_ui("debug", "com.fitpulse.app")
     check_ui("preview", "com.fitpulse.app.preview")
+    check_update()
 finally:
     check_health_provider()

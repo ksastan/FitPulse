@@ -52,3 +52,29 @@ assert db.execute("SELECT sport, planName FROM workout_sessions ORDER BY id").fe
 assert db.execute("SELECT effort, gameNote FROM workout_sessions").fetchall() == [(None, None)] * 2
 assert db.execute("SELECT pulseSummary FROM workout_sessions").fetchall() == [(None,)] * 2
 print('SQLite migration matches Room v7. History preserved and active day moved.')
+
+# Exercise the exact local extraction routine on a copy, including the WAL.
+import runpy
+import tempfile
+journal = runpy.run_path("tools/transfer_history.py")["journal"]
+with tempfile.TemporaryDirectory() as folder:
+    file = Path(folder) / "fitpulse.db"
+    copy = sqlite3.connect(file)
+    db.commit()
+    db.backup(copy)
+    copy.execute("PRAGMA journal_mode=WAL")
+    copy.executescript("CREATE TABLE body_weight(id INTEGER, date TEXT, weightKg REAL);"
+                       "INSERT INTO body_weight VALUES (1,'2026-01-01',72.5);")
+    try:
+        journal(file)
+        raise AssertionError("Export accepted an active workout")
+    except ValueError as exc:
+        assert "завершите" in str(exc)
+    copy.execute("UPDATE workout_sessions SET finishedAt=100 WHERE id=2")
+    copy.commit()
+    result = journal(file)
+    assert set(result) == {"format", "sessions", "logs", "weights"}
+    assert len(result["sessions"]) == 2 and result["logs"][0]["weightKg"] == 45
+    assert result["weights"][0]["weightKg"] == 72.5
+    copy.close()
+print("One-time journal extraction passed.")

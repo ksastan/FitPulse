@@ -11,8 +11,8 @@ android {
         applicationId = "com.fitpulse.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = 10
-        versionName = "2.7.0"
+        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt()?.let { 1_000_000 + it } ?: 11
+        versionName = "2.7.1"
     }
     buildTypes {
         create("preview") {
@@ -22,7 +22,10 @@ android {
             resValue("string", "watch_label", "FitPulse Тест")
         }
         getByName("debug") { resValue("string", "watch_label", "FitPulse") }
-        getByName("release") { resValue("string", "watch_label", "FitPulse") }
+        getByName("release") {
+            applicationIdSuffix = ".stable"
+            resValue("string", "watch_label", "FitPulse Stable")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

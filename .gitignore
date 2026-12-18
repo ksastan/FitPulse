@@ -24,3 +24,4 @@ captures/
 *.keystore.b64
 *.fitpulse
 *.idsig
+fitpulse-history*.json

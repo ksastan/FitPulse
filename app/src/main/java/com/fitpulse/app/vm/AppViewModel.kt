@@ -19,6 +19,7 @@ import com.fitpulse.app.data.activitySport
 import android.app.Application
 import androidx.room.withTransaction
 import com.fitpulse.app.data.HistoryEdit
+import com.fitpulse.app.data.importJournal
 import com.fitpulse.app.data.partnersFor
 import com.fitpulse.app.health.WatchLink
 import com.fitpulse.link.Reading
@@ -585,6 +586,24 @@ class AppViewModel @JvmOverloads constructor(
                 val sample = point?.let { Reading(it.time, it.bpm) }
                 val hr = sample?.current(now, w.timer.since)
                 changeTimer(w.copy(currentHr = hr), w.timer.checkRest(now, sample))
+            }
+        }
+    }
+
+    val importMessage = MutableStateFlow("")
+
+    fun importHistory(uri: android.net.Uri) {
+        viewModelScope.launch {
+            importMessage.value = "Проверяю журнал…"
+            importMessage.value = try {
+                withContext(Dispatchers.IO) {
+                    val stream = getApplication<Application>().contentResolver.openInputStream(uri)
+                    requireNotNull(stream).use { db.importJournal(it) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                "Не удалось перенести журнал. Проверьте файл FitPulse, его размер и доступ к нему."
             }
         }
     }

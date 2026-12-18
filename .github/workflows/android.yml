@@ -28,6 +28,7 @@ jobs:
           echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
           if [[ "$CONFIGURED" != true ]]; then
             echo "::warning::Permanent signing awaits FITPULSE_SIGNING_KEY in the release environment. Debug builds are temporary."
+            if [[ "$GITHUB_REF" == refs/tags/* ]]; then exit 1; fi
           fi
 
   verify:
@@ -46,6 +47,8 @@ jobs:
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: "platforms;android-35 build-tools;34.0.0 platform-tools"
+      - name: Download Gradle with retries
+        run: ./gradlew --version || (sleep 10 && ./gradlew --version) || (sleep 30 && ./gradlew --version)
       - name: Test, lint and build
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug :app:assembleDebugAndroidTest assembleDebug assemblePreview assembleRelease
       - name: Check database migration
@@ -92,18 +95,20 @@ jobs:
               diff app.cert wear.cert
             fi
           done
+      - name: Test release pair twice using a disposable key and reject a wrong pin
+        run: /usr/bin/python3 ci/sign_pair.py --self-test
       - uses: actions/upload-artifact@v4
         with:
-          name: FitPulse-phone-watch
+          name: temporary-FitPulse-phone-watch
           path: pairs/debug/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: FitPulse-preview-phone-watch
+          name: temporary-FitPulse-preview-phone-watch
           path: pairs/preview/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name != 'pull_request'
         with:
           name: unsigned
           path: pairs/release/
@@ -155,50 +160,49 @@ jobs:
           name: FitPulse-timers-Android15
           path: timer-screenshots/*.png
           if-no-files-found: error
-
-  release:
-    needs: [verify, watch-permissions]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  sign:
+    needs: [signing-config, verify, watch-permissions]
+    if: needs.signing-config.outputs.configured == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
     environment: release
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
       - uses: actions/download-artifact@v4
         with:
           name: unsigned
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+          path: pairs/release
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           packages: "build-tools;34.0.0"
-      - name: Sign release APK
+      - name: Sign and verify Stable APKs
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}" "${STORE_PASSWORD:?Missing STORE_PASSWORD}"
-          : "${KEY_ALIAS:?Missing KEY_ALIAS}" "${KEY_PASSWORD:?Missing KEY_PASSWORD}"
-          umask 077
-          keyfile="$(mktemp)"
-          trap 'rm -f "$keyfile"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keyfile"
-          signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
-          "$signer" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out FitPulse.apk app.apk
-          "$signer" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out FitPulse-Wear.apk wear.apk
-          "$signer" verify --verbose FitPulse-Wear.apk
-          "$signer" verify --verbose FitPulse.apk
-          sha256sum FitPulse.apk FitPulse-Wear.apk > FitPulse.apk.sha256
-      - name: Publish to GitHub Releases
+          FITPULSE_SIGNING_KEY: ${{ secrets.FITPULSE_SIGNING_KEY }}
+          FITPULSE_CERT_SHA256: ${{ vars.FITPULSE_CERT_SHA256 }}
+        run: /usr/bin/python3 ci/sign_pair.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitPulse-Stable-phone-watch
+          path: signed/
+          if-no-files-found: error
+
+  release:
+    needs: sign
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FitPulse-Stable-phone-watch
+      - name: Publish the verified pair to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" FitPulse.apk FitPulse-Wear.apk FitPulse.apk.sha256 \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "FitPulse $GITHUB_REF_NAME"
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" FitPulse.apk FitPulse-Wear.apk SHA256SUMS certificate.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "FitPulse Stable $GITHUB_REF_NAME"
