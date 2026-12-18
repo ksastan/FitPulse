@@ -10,6 +10,26 @@ permissions:
   contents: read
 
 jobs:
+  signing-config:
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/training-coach' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: {}
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Check release signing configuration without exposing credentials
+        id: check
+        env:
+          CONFIGURED: ${{ secrets.FITPULSE_SIGNING_KEY != '' }}
+        run: |
+          echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
+          if [[ "$CONFIGURED" != true ]]; then
+            echo "::warning::Permanent signing awaits FITPULSE_SIGNING_KEY in the release environment. Debug builds are temporary."
+          fi
+
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
