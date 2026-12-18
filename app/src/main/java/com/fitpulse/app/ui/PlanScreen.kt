@@ -30,6 +30,10 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -74,7 +78,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
     val active by vm.workout.collectAsState()
-    var edit by remember { mutableStateOf(false) }
+    var program by rememberSaveable { mutableStateOf(false) }
+    var edit by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = program) { program = false; edit = false }
     val plan by vm.plan.collectAsState()
     var wizard by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     if (wizard && active == null && plan.size == 7) {
@@ -143,56 +149,60 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
     var altsExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
     var addDayId by remember { mutableStateOf<Long?>(null) }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(bottom = 24.dp)
-    ) {
-        item {
-            Text(
-                "Программа",
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(top = 18.dp)
-            )
-            Text(
-                plan.filter { it.day.type != "REST" }.joinToString("   ·   ") {
-                    Fmt.dow(it.weekday) + if (it.day.type == "GYM") " зал" else " ${Sport.from(it.day.type)?.title}"
-                },
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
-            )
+    Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = if (program) 1 else 0) {
+            Tab(selected = !program, onClick = { program = false; edit = false }, text = { Text("Сегодня") })
+            Tab(selected = program, onClick = { program = true }, text = { Text("Программа") })
         }
-        item {
-            if (active == null) {
-                Row {
-                    OutlinedButton(onClick = { edit = !edit }) { Text(if (edit) "Готово" else "Изменить") }
-                    TextButton(enabled = plan.size == 7, onClick = { wizard = true }) { Text("Мастер программы") }
+        if (!program) {
+            TodayScreen(vm, plan, onStartWorkout, onMove = { moving = it }, showProgram = { program = true })
+        } else {
+            LazyColumn(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
+                item {
+                    Text(
+                        plan.filter { it.day.type != "REST" }.joinToString("   ·   ") {
+                            Fmt.dow(it.weekday) + if (it.day.type == "GYM") " зал" else " ${Sport.from(it.day.type)?.title}"
+                        },
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+                    )
                 }
-                if (edit) TextButton(onClick = { vm.replaceProgram(restore = true) }) { Text("Вернуть предыдущую программу") }
-            } else TextButton(onClick = onStartWorkout) { Text("Продолжить тренировку") }
-        }
-        items(plan, key = { it.day.id }) { item ->
-            DayCard(
-                edit = edit && active == null,
-                active = active != null,
-                onPair = { pairing = it },
-                onReorder = { id, delta -> scope.launch { vm.reorder(id, delta) } },
-                onUnpair = { id -> scope.launch { vm.pair(id, null) } },
-                weekday = item.weekday,
-                onMove = { moving = item },
-                day = item.day,
-                exercises = item.exercises,
-                onEdit = { editExercise = it },
-                onAlts = { altsExercise = it },
-                onDelete = { deleting = it },
-                onAdd = { addDayId = item.day.id },
-                onStart = {
-                    vm.startWorkout(item.day.id, it)
-                    onStartWorkout()
+                item {
+                    if (active == null) {
+                        Row {
+                            OutlinedButton(onClick = { edit = !edit }) { Text(if (edit) "Готово" else "Изменить") }
+                            TextButton(enabled = plan.size == 7, onClick = { wizard = true }) { Text("Мастер программы") }
+                        }
+                        if (edit) TextButton(onClick = { vm.replaceProgram(restore = true) }) { Text("Вернуть предыдущую программу") }
+                    } else TextButton(onClick = onStartWorkout) { Text("Продолжить тренировку") }
                 }
-            )
+                items(plan, key = { it.day.id }) { item ->
+                    DayCard(
+                        edit = edit && active == null,
+                        active = active != null,
+                        onPair = { pairing = it },
+                        onReorder = { id, delta -> scope.launch { vm.reorder(id, delta) } },
+                        onUnpair = { id -> scope.launch { vm.pair(id, null) } },
+                        weekday = item.weekday,
+                        onMove = { moving = item },
+                        day = item.day,
+                        exercises = item.exercises,
+                        onEdit = { editExercise = it },
+                        onAlts = { altsExercise = it },
+                        onDelete = { deleting = it },
+                        onAdd = { addDayId = item.day.id },
+                        onStart = {
+                            vm.startWorkout(item.day.id, it)
+                            onStartWorkout()
+                        }
+                    )
+                }
+            }
+
         }
     }
 

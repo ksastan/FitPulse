@@ -83,7 +83,7 @@ private fun ProgressContent(vm: AppViewModel, history: Boolean) {
 
     // Объём каждой тренировки (сумма вес × повторения)
     val volume = finished.filter { !it.activitySport.cardio }.takeLast(12).map { s ->
-        val v = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toFloat()
+        val v = allLogs.filter { it.sessionId == s.id && !it.warmup }.sumOf { it.weightKg * it.reps }.toFloat()
         Fmt.dateShort(LocalDate.parse(s.date)) to v
     }
 
@@ -95,7 +95,7 @@ private fun ProgressContent(vm: AppViewModel, history: Boolean) {
         completed.filter { it.exerciseName == n }
             .groupBy { it.sessionId }
             .mapNotNull { (_, logs) ->
-                val best = logs.maxByOrNull { it.weightKg * (1.0 + it.reps / 30.0) }
+                val best = logs.filterNot { it.warmup }.maxByOrNull { it.weightKg * (1.0 + it.reps / 30.0) }
                 best?.let { b -> b.timestamp to (b.weightKg * (1.0 + b.reps / 30.0)).toFloat() }
             }
             .sortedBy { it.first }
@@ -235,7 +235,7 @@ private fun ProgressContent(vm: AppViewModel, history: Boolean) {
                 }
                 finished.asReversed().forEach { s ->
                     var expanded by remember(s.id) { mutableStateOf(false) }
-                    val vol = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toInt()
+                    val vol = allLogs.filter { it.sessionId == s.id && !it.warmup }.sumOf { it.weightKg * it.reps }.toInt()
                     val hr = s.avgHr?.let { " · средний $it · пик ${s.maxHr} уд/мин" } ?: ""
                     Column(Modifier.padding(vertical = 6.dp)) {
                         Text(
@@ -256,6 +256,7 @@ private fun ProgressContent(vm: AppViewModel, history: Boolean) {
                             Text(if (expanded) "Свернуть" else "Подходы и пульс")
                         }
                         if (expanded) sessionLogs.forEach { log ->
+                            if (log.warmup) Hint("Разминка")
                             Text("${log.exerciseName} · ${Fmt.kg(log.weightKg)} кг × ${log.reps}", fontSize = 14.sp)
                             val pause = log.restBeforeSec?.let { Fmt.min(it) } ?: "—"
                             Text("Пауза до · $pause   Ср/пик · ${log.avgHr ?: "—"}/${log.maxHr ?: "—"}",

@@ -15,8 +15,8 @@ android {
         minSdk = 26
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt()?.let { 1_000_000 + it } ?: 11
-        versionName = "2.7.1"
+        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt()?.let { 1_000_000 + it } ?: 12
+        versionName = "2.8.0"
     }
 
     buildTypes {

@@ -1,4 +1,4 @@
-"""Run the v1 to v7 SQL against SQLite and compare with Room's generated schema."""
+"""Run the v1 to v8 SQL against SQLite and compare with Room's generated schema."""
 from pathlib import Path
 import re
 import sqlite3
@@ -51,7 +51,9 @@ assert db.execute('SELECT weightKg, avgHr FROM set_logs').fetchone() == (45, Non
 assert db.execute("SELECT sport, planName FROM workout_sessions ORDER BY id").fetchall() == [("GYM", "Силовая · Б"), ("GYM", "B")]
 assert db.execute("SELECT effort, gameNote FROM workout_sessions").fetchall() == [(None, None)] * 2
 assert db.execute("SELECT pulseSummary FROM workout_sessions").fetchall() == [(None,)] * 2
-print('SQLite migration matches Room v7. History preserved and active day moved.')
+assert db.execute('SELECT muscleGroup, warmup FROM set_logs').fetchall() == [(None, 0)]
+assert db.execute('SELECT shortMinutes FROM workout_sessions').fetchall() == [(None,), (None,)]
+print('SQLite migration matches Room v8. History preserved and active day moved.')
 
 # Exercise the exact local extraction routine on a copy, including the WAL.
 import runpy

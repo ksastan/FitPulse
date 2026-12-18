@@ -226,7 +226,7 @@ private fun RecoveryRows(title: String, rows: List<Recovery>) {
 }
 
 @Composable
-private fun MaxHeartDialog(current: Int?, close: () -> Unit, save: (Int?) -> Unit) {
+internal fun MaxHeartDialog(current: Int?, close: () -> Unit, save: (Int?) -> Unit) {
     var text by rememberSaveable { mutableStateOf(current?.toString().orEmpty()) }
     val bpm = text.toIntOrNull()?.takeIf { it in 100..250 }
     AlertDialog(onDismissRequest = close, title = { Text("Максимальная ЧСС") }, text = {

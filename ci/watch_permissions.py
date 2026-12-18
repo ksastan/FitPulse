@@ -67,10 +67,28 @@ def check_health_screen(package, go_back=True):
     raise AssertionError(f"Health Connect navigation failed: opened={opened}, visible={packages}")
 
 
+def screenshot(name):
+    folder = Path("timer-screenshots")
+    folder.mkdir(exist_ok=True)
+    time.sleep(1)
+    image = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=30)
+    assert image.startswith(b"\x89PNG")
+    (folder / f"{name}.png").write_bytes(image)
+
+
 def check_ui(variant, package):
     print("Checking", package, flush=True)
     adb("install", f"app/build/outputs/apk/{variant}/app-{variant}.apk")
     print(adb("shell", "am", "start", "-W", "-n", package + "/com.fitpulse.app.MainActivity"), flush=True)
+    if variant == "debug":
+        # Pick Monday, independent of the current date on the runner.
+        tap(package, "Пн")
+        screenshot("today")
+        tap(package, "Есть 25 минут")
+        tap(package, "Отмена")
+        tap(package, "Перенести")
+        tap(package, "Отмена")
+    tap(package, "Программа")
     # Exercise all wizard steps, including starting over and returning to the existing plan.
     tap(package, "Мастер программы")
     tap(package, "С чистого листа")
@@ -103,6 +121,19 @@ def check_ui(variant, package):
     adb("shell", "input", "swipe", "500", "700", "500", "1900", "250")
     tap(package, "Изменить")
     tap(package, "Готово")
+    if variant == "debug":
+        tap(package, "Сегодня")
+        tap(package, "Ориентиры ВОЗ и минуты", scroll=True)
+        screenshot("who")
+        tap(package, "Уточнить минуты", scroll=True)
+        tap(package, "Отмена")
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap(package, "Карта мышц", scroll=True)
+        screenshot("muscles")
+        tap(package, "7 дней")
+        tap(package, "По плану")
+        screenshot("program-muscles")
+        tap(package, "← Сегодня")
     tap(package, "История")
     tap(package, "Изменить")
     tap(package, "Сохранить")

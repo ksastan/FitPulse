@@ -53,7 +53,8 @@ fun HistoryActions(vm: AppViewModel, session: WorkoutSessionEntity, logs: List<S
     if (edit) HistoryDialog(session, logs, { edit = false }) { vm.saveHistory(it); edit = false }
 }
 
-private data class Entry(val name: String, val weight: String, val reps: String)
+private data class Entry(val name: String, val weight: String, val reps: String,
+                         val group: String?, val warmup: Boolean)
 
 @Composable
 private fun HistoryDialog(session: WorkoutSessionEntity, logs: List<SetLogEntity>,
@@ -62,12 +63,12 @@ private fun HistoryDialog(session: WorkoutSessionEntity, logs: List<SetLogEntity
     var date by remember { mutableStateOf(LocalDate.parse(session.date)) }
     var minutes by remember { mutableStateOf(session.durationMin.toString()) }
     val rows = remember(logs.map { it.id }) {
-        logs.map { Entry(it.exerciseName, it.weightKg.toString().removeSuffix(".0").replace('.', ','), it.reps.toString()) }
+        logs.map { Entry(it.exerciseName, it.weightKg.toString().removeSuffix(".0").replace('.', ','), it.reps.toString(), it.muscleGroup ?: catalogGroup(it.exerciseName), it.warmup) }
             .toMutableStateList()
     }
     val feedback = remember(session.id) { Feedback(session.effort, session.gameNote.orEmpty()) }
     val draft = editHistory(session.copy(effort = feedback.effort, gameNote = feedback.note.trim().ifEmpty { null }), date, minutes.toIntOrNull() ?: -1, logs.mapIndexed { i, row ->
-        row.copy(exerciseName = rows[i].name, reps = rows[i].reps.toIntOrNull() ?: 0,
+        row.copy(muscleGroup = rows[i].group, warmup = rows[i].warmup, exerciseName = rows[i].name, reps = rows[i].reps.toIntOrNull() ?: 0,
             weightKg = Fmt.parseKg(rows[i].weight) ?: -1.0)
     })
     AlertDialog(onDismissRequest = close, title = { Text("Изменить тренировку") },
@@ -85,8 +86,24 @@ private fun HistoryDialog(session: WorkoutSessionEntity, logs: List<SetLogEntity
                 Text("Средний и пиковый пульс сохранятся. При изменении длительности зоны и восстановление потребуют исходных замеров. Health Connect не изменится.", fontSize = 12.sp)
                 rows.forEachIndexed { index, entry ->
                     Text("Подход ${index + 1}", color = MaterialTheme.colorScheme.primary)
-                    OutlinedTextField(entry.name, { rows[index] = entry.copy(name = it) },
+                    OutlinedTextField(entry.name, { rows[index] = entry.copy(name = it, group = catalogGroup(it)) },
                         label = { Text("Упражнение") }, singleLine = true)
+                    var open by remember { mutableStateOf(false) }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            TextButton(onClick = { open = true }) { Text(entry.group ?: "Группа мышц") }
+                            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                                com.fitpulse.app.MUSCLE_GROUPS.forEach { group ->
+                                    DropdownMenuItem(text = { Text(group) }, onClick = {
+                                        rows[index] = entry.copy(group = group)
+                                        open = false
+                                    })
+                                }
+                            }
+                        }
+                        Checkbox(entry.warmup, { rows[index] = entry.copy(warmup = it) })
+                        Text("Разминка", fontSize = 13.sp)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(entry.weight, { rows[index] = entry.copy(weight = it) },
                             label = { Text("Кг") }, modifier = Modifier.weight(1f), singleLine = true,

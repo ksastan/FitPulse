@@ -74,7 +74,8 @@ data class WorkoutSessionEntity(
     val planName: String? = null,
     val effort: Int? = null,
     val gameNote: String? = null,
-    val pulseSummary: String? = null
+    val pulseSummary: String? = null,
+    val shortMinutes: Int? = null
 )
 
 val WorkoutSessionEntity.activitySport: Sport
@@ -97,7 +98,9 @@ data class SetLogEntity(
     val restBeforeSec: Int? = null,
     val avgHr: Int? = null,
     val maxHr: Int? = null,
-    val samples: Int? = null
+    val samples: Int? = null,
+    val muscleGroup: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0") val warmup: Boolean = false
 )
 
 @Entity(tableName = "body_weight")
@@ -224,7 +227,7 @@ interface SessionDao {
     @Query("SELECT * FROM set_logs WHERE sessionId = :sessionId ORDER BY timestamp")
     suspend fun logsForSession(sessionId: Long): List<SetLogEntity>
 
-    @Query("SELECT * FROM set_logs WHERE exerciseName = :name ORDER BY timestamp DESC LIMIT :limit")
+    @Query("SELECT * FROM set_logs WHERE exerciseName = :name AND warmup = 0 ORDER BY timestamp DESC LIMIT :limit")
     suspend fun lastLogsForName(name: String, limit: Int): List<SetLogEntity>
 
     @Query("SELECT * FROM set_logs ORDER BY timestamp")
@@ -251,7 +254,7 @@ interface BodyWeightDao {
         SetLogEntity::class,
         BodyWeightEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class FitPulseDatabase : RoomDatabase() {
@@ -310,6 +313,13 @@ abstract class FitPulseDatabase : RoomDatabase() {
                     .addMigrations(object : androidx.room.migration.Migration(6, 7) {
                         override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                             db.execSQL("ALTER TABLE workout_sessions ADD COLUMN pulseSummary TEXT")
+                        }
+                    })
+                    .addMigrations(object : androidx.room.migration.Migration(7, 8) {
+                        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            db.execSQL("ALTER TABLE workout_sessions ADD COLUMN shortMinutes INTEGER")
+                            db.execSQL("ALTER TABLE set_logs ADD COLUMN muscleGroup TEXT")
+                            db.execSQL("ALTER TABLE set_logs ADD COLUMN warmup INTEGER NOT NULL DEFAULT 0")
                         }
                     })
                     .build()

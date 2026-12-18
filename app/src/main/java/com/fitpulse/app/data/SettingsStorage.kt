@@ -1,6 +1,9 @@
 package com.fitpulse.app.data
 
 import android.content.Context
+import com.fitpulse.app.health.ActivityEntry
+import com.fitpulse.app.health.Intensity
+import com.fitpulse.app.health.durationMs
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -24,6 +27,24 @@ class SettingsStorage(context: Context) {
         require(value == null || value in 100..250)
         prefs.edit().putInt("max_hr", value ?: 0).apply()
         maxHr.value = value
+    }
+
+    // Overrides stay local. Editing the time interval invalidates an old estimate.
+    private fun intensityKey(row: ActivityEntry): String {
+        val id = row.localId?.let { "local-$it" } ?: "hc-${row.external?.id}-${row.type}"
+        return "intensity-$id-${row.start.toEpochMilli()}-${row.end.toEpochMilli()}"
+    }
+
+    fun intensity(row: ActivityEntry): Intensity? {
+        val raw = prefs.getString(intensityKey(row), null)?.split(',') ?: return null
+        if (raw.size != 2) return null
+        return Intensity(raw[0].toLongOrNull() ?: return null, raw[1].toLongOrNull() ?: return null)
+            .takeIf { it.fits(row.durationMs) }
+    }
+
+    fun saveIntensity(row: ActivityEntry, value: Intensity?) {
+        require(value == null || value.fits(row.durationMs))
+        prefs.edit().putString(intensityKey(row), value?.let { "${it.moderate},${it.vigorous}" }).apply()
     }
 
     fun regular() = Schedule.parse(prefs.getString("regular", null)) ?: Schedule()

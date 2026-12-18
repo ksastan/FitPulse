@@ -120,7 +120,7 @@ jobs:
     # Exercise the actual Android permission flow once per push, including PR branches.
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -146,7 +146,7 @@ jobs:
           packages: "platform-tools emulator"
       - name: Enable hardware acceleration for the emulator
         run: sudo chown "$(id -un)" /dev/kvm
-      - name: Check Plan navigation and Health Connect read and write on Android 15
+      - name: Check Today, WHO activity, muscle map, workouts and Health Connect on Android 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35

@@ -22,6 +22,9 @@ def journal(database):
         result = {"format": "fitpulse-history-1"}
         for name, table in [("sessions", "workout_sessions"), ("logs", "set_logs"), ("weights", "body_weight")]:
             result[name] = [dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY id")]
+        for row in result["logs"]:
+            if "warmup" in row:
+                row["warmup"] = bool(row["warmup"])
         ids = {s["id"] for s in result["sessions"]}
         if not ids and not result["weights"]:
             raise ValueError("Пустой журнал. Проверьте выбранное приложение.")

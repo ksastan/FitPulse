@@ -23,6 +23,7 @@ import com.fitpulse.app.data.importJournal
 import com.fitpulse.app.data.partnersFor
 import com.fitpulse.app.health.WatchLink
 import com.fitpulse.link.Reading
+import com.fitpulse.app.data.shortSession
 import com.fitpulse.app.data.Training
 import com.fitpulse.app.data.ProgramStore
 import com.fitpulse.app.data.ProgramDraft
@@ -270,7 +271,7 @@ class AppViewModel @JvmOverloads constructor(
         _workout.value = buildWorkout(s)
     }
 
-    fun startWorkout(dayId: Long, choice: Sport? = null) {
+    fun startWorkout(dayId: Long, choice: Sport? = null, short: Boolean = false) {
         viewModelScope.launch {
             val session = db.withTransaction {
                 sessionDao.activeSession()?.let { return@withTransaction it }
@@ -279,8 +280,10 @@ class AppViewModel @JvmOverloads constructor(
                 val planned = Sport.from(day.type) ?: return@withTransaction null
                 val sport = choice ?: planned
                 if (sport.cardio != planned.cardio) return@withTransaction null
-                val name = if (sport == planned) day.name else sport.title
+                val brief = short && !sport.cardio && day.durationMin > 25
+                val name = if (brief) day.name + " · 25 мин" else if (sport == planned) day.name else sport.title
                 val id = sessionDao.insertSession(WorkoutSessionEntity(dayId = dayId, sport = sport.name, planName = name,
+                    shortMinutes = if (brief) 25 else null,
                     date = LocalDate.now().toString(), startedAt = System.currentTimeMillis()))
                 sessionDao.byId(id)
             } ?: return@launch
@@ -300,7 +303,9 @@ class AppViewModel @JvmOverloads constructor(
         val day = exerciseDao.dayById(session.dayId) ?: return null
         val logs = sessionDao.logsForSession(session.id)
 
-        val exercises = exerciseDao.exercisesForDay(session.dayId).map { e ->
+        val full = exerciseDao.exercisesForDay(session.dayId)
+        val rows = if (session.shortMinutes == 25) shortSession(full, day.durationMin) else full
+        val exercises = rows.map { e ->
             val exLogs = logs.filter { it.exerciseId == e.id || (it.exerciseId == null && it.exerciseName == e.name) }.sortedBy { it.timestamp }
             val last = lastSessionLogs(e.name)
             val progressed = last.size >= e.setsTarget &&
@@ -345,7 +350,7 @@ class AppViewModel @JvmOverloads constructor(
             }
         }
 
-        return WorkoutState(sessionId = session.id, dayName = session.planName ?: day.name, targetMinutes = day.durationMin, startedAt = session.startedAt, exercises = finalExercises, sport = session.activitySport)
+        return WorkoutState(sessionId = session.id, dayName = session.planName ?: day.name, targetMinutes = session.shortMinutes ?: day.durationMin, startedAt = session.startedAt, exercises = finalExercises, sport = session.activitySport)
     }
 
     /** Подходы последней тренировки для имени упражнения. */
@@ -388,7 +393,7 @@ class AppViewModel @JvmOverloads constructor(
         val previous = w.exercises.flatMap { it.logs }.maxOfOrNull { it.timestamp }
         val log = SetLogEntity(sessionId = w.sessionId, exerciseName = ex.name,
             setIndex = ex.logs.size + 1, reps = reps, weightKg = weightKg, timestamp = end,
-            exerciseId = ex.original.id, beganAt = start,
+            exerciseId = ex.original.id, muscleGroup = ex.muscleGroup, beganAt = start,
             restBeforeSec = previous?.let { ((start - it).coerceAtLeast(0) / 1000).toInt() })
         _workout.value = w.copy(saving = true)
         viewModelScope.launch {
