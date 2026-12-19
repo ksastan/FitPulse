@@ -48,6 +48,16 @@ def tap(package, label, scroll=False):
     raise AssertionError((label, [node["text"] for node in nodes]))
 
 
+def wait_for_text(package, label):
+    # A click returns before Compose has dismissed its dialog and released Back.
+    for _ in range(6):
+        nodes = visible_nodes()
+        if any(n["package"] == package and n["text"] == label for n in nodes):
+            return
+        time.sleep(0.5)
+    raise AssertionError((label, [n["text"] for n in nodes]))
+
+
 def check_health_screen(package, go_back=True):
     # PermissionsActivity may redirect to onboarding while mCurrentFocus is still null.
     # Wait for the provider's actual UI. Confirm FitPulse is visible again before the next tap.
@@ -127,13 +137,17 @@ def check_ui(variant, package):
         screenshot("who")
         tap(package, "Уточнить минуты", scroll=True)
         tap(package, "Отмена")
+        wait_for_text(package, "Уточнить минуты")
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
         tap(package, "Карта мышц", scroll=True)
         screenshot("muscles")
         tap(package, "7 дней")
         tap(package, "По плану")
         screenshot("program-muscles")
+        tap(package, "Сегодня")
+        tap(package, "Карта мышц", scroll=True)
         tap(package, "← Сегодня")
+        wait_for_text(package, "Аэробная активность · ВОЗ")
     tap(package, "История")
     tap(package, "Изменить")
     tap(package, "Сохранить")

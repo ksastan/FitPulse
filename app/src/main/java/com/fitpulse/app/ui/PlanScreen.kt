@@ -75,12 +75,16 @@ import com.fitpulse.app.defaultStepKg
 import com.fitpulse.app.vm.AppViewModel
 import kotlinx.coroutines.launch
 
+internal enum class PlanPage { TODAY, PROGRAM, WHO, MUSCLES }
+
 @Composable
 fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
     val active by vm.workout.collectAsState()
-    var program by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf(PlanPage.TODAY) }
+    val program = page == PlanPage.PROGRAM
     var edit by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = program) { program = false; edit = false }
+    val home = { page = PlanPage.TODAY; edit = false }
+    BackHandler(enabled = page != PlanPage.TODAY, onBack = home)
     val plan by vm.plan.collectAsState()
     var wizard by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     if (wizard && active == null && plan.size == 7) {
@@ -151,11 +155,11 @@ fun PlanScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = if (program) 1 else 0) {
-            Tab(selected = !program, onClick = { program = false; edit = false }, text = { Text("Сегодня") })
-            Tab(selected = program, onClick = { program = true }, text = { Text("Программа") })
+            Tab(selected = !program, onClick = home, text = { Text("Сегодня") })
+            Tab(selected = program, onClick = { page = PlanPage.PROGRAM }, text = { Text("Программа") })
         }
         if (!program) {
-            TodayScreen(vm, plan, onStartWorkout, onMove = { moving = it }, showProgram = { program = true })
+            TodayScreen(vm, plan, onStartWorkout, onMove = { moving = it }, page = page, navigate = { page = it })
         } else {
             LazyColumn(
                 Modifier.fillMaxSize().padding(horizontal = 16.dp),

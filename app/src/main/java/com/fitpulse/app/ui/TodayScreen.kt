@@ -1,6 +1,5 @@
 package com.fitpulse.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -36,7 +35,7 @@ internal fun Hint(text: String) {
 
 @Composable
 internal fun TodayScreen(vm: AppViewModel, plan: List<PlanItem>, onStart: () -> Unit,
-                         onMove: (PlanItem) -> Unit, showProgram: () -> Unit) {
+                         onMove: (PlanItem) -> Unit, page: PlanPage, navigate: (PlanPage) -> Unit) {
     var today by remember { mutableStateOf(LocalDate.now()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         today = LocalDate.now()
@@ -79,14 +78,12 @@ internal fun TodayScreen(vm: AppViewModel, plan: List<PlanItem>, onStart: () -> 
     val report = remember(entries, profiles, maxHr, edits, working, today) {
         weeklyActivity(entries, profiles.orEmpty(), maxHr, edits, working, monday, Instant.now())
     }
-    var detail by rememberSaveable { mutableStateOf("") }
-    BackHandler(enabled = detail.isNotEmpty()) { detail = "" }
-    if (detail == "map") {
-        MuscleMap(completed, planned, today, report.externalStrength) { detail = "" }
+    if (page == PlanPage.MUSCLES) {
+        MuscleMap(completed, planned, today, report.externalStrength) { navigate(PlanPage.TODAY) }
         return
     }
-    if (detail == "who") {
-        WeekDetails(vm, report, maxHr, busy || profiles == null, { detail = "" }) { row, value ->
+    if (page == PlanPage.WHO) {
+        WeekDetails(vm, report, maxHr, busy || profiles == null, { navigate(PlanPage.TODAY) }) { row, value ->
             vm.settings.saveIntensity(row, value)
             revision++
         }
@@ -151,7 +148,7 @@ internal fun TodayScreen(vm: AppViewModel, plan: List<PlanItem>, onStart: () -> 
                         Text("Далее · ${Fmt.dowShort(nextDate)}, ${Fmt.dateShort(nextDate)}")
                         Hint("${upcoming.day.name} · ${upcoming.day.durationMin} мин")
                     } else Hint("Добавь тренировку через мастер программы.")
-                    TextButton(onClick = { if (next != null) selected = next.weekday else showProgram() }) {
+                    TextButton(onClick = { if (next != null) selected = next.weekday else navigate(PlanPage.PROGRAM) }) {
                         Text(if (next != null) "Открыть занятие" else "Открыть программу")
                     }
                 }
@@ -166,7 +163,7 @@ internal fun TodayScreen(vm: AppViewModel, plan: List<PlanItem>, onStart: () -> 
             Text("Аэробная активность · ВОЗ", fontWeight = FontWeight.Bold)
             if (busy || profiles == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
             else AerobicGauge(report)
-            TextButton(onClick = { detail = "who" }) { Text("Ориентиры ВОЗ и минуты") }
+            TextButton(onClick = { navigate(PlanPage.WHO) }) { Text("Ориентиры ВОЗ и минуты") }
         }
         SectionCard("Нагрузка на мышцы") {
             Text("Рабочие подходы · ${fact.total}   /   план ${planReport.total}", fontSize = 14.sp)
@@ -174,7 +171,7 @@ internal fun TodayScreen(vm: AppViewModel, plan: List<PlanItem>, onStart: () -> 
             if (once.isNotEmpty()) Hint("Один день прямой работы в плане · " +
                 once.joinToString { it.group.lowercase() })
             if (report.externalStrength > 0) Hint("Внешние силовые без разбивки по мышцам · ${report.externalStrength}")
-            TextButton(onClick = { detail = "map" }) { Text("Карта мышц") }
+            TextButton(onClick = { navigate(PlanPage.MUSCLES) }) { Text("Карта мышц") }
         }
         Hint(when {
             health.workoutsFailed -> "Не удалось обновить Health Connect. Показан журнал FitPulse."

@@ -156,6 +156,7 @@ jobs:
           disable-animations: true
           script: python3 ci/watch_permissions.py
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: FitPulse-timers-Android15
           path: timer-screenshots/*.png
