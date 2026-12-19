@@ -30,6 +30,9 @@ import com.fitpulse.app.data.ProgramDraft
 import com.fitpulse.app.data.nextInPair
 import com.fitpulse.app.data.withPulse
 import com.fitpulse.app.ai.Coach
+import com.fitpulse.app.ai.Review
+import com.fitpulse.app.ai.WorkersAi
+import com.fitpulse.app.data.WorkersCredentials
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fitpulse.app.Fmt
@@ -107,7 +110,6 @@ class AppViewModel @JvmOverloads constructor(
     private fun strengthDays() = plan.value.filter { it.day.type == "GYM" }
         .associate { Fmt.dow(it.weekday) to it.day.id }
 
-    suspend fun manualPrompt() = analyzer.buildPrompt() + Coach.formatFor(strengthDays().keys.toList())
     fun parseAdvice(input: String) = Coach.parse(input, strengthDays())
 
     suspend fun reorder(id: Long, direction: Int) {
@@ -783,14 +785,11 @@ class AppViewModel @JvmOverloads constructor(
 
     // ─────────────────────────── ИИ ───────────────────────────
 
-    private val _aiBusy = MutableStateFlow(false)
-    val aiBusy: StateFlow<Boolean> = _aiBusy.asStateFlow()
-
-    private val _aiResult = MutableStateFlow<String?>(null)
-    val aiResult: StateFlow<String?> = _aiResult.asStateFlow()
-
-    private val _aiError = MutableStateFlow<String?>(null)
-    val aiError: StateFlow<String?> = _aiError.asStateFlow()
+    private val credentials = WorkersCredentials(app)
+    private val _connected = MutableStateFlow(credentials.configured())
+    val connected = _connected.asStateFlow()
+    private val _review = MutableStateFlow<Review?>(null)
+    val review = _review.asStateFlow()
 
     private val _localSuggestions = MutableStateFlow<String?>(null)
     val localSuggestions: StateFlow<String?> = _localSuggestions.asStateFlow()
@@ -801,18 +800,62 @@ class AppViewModel @JvmOverloads constructor(
         }
     }
 
-    fun requestAiAnalysis() {
-        if (_aiBusy.value) return
+    private val _aiBusy = MutableStateFlow<String?>(null)
+    val aiBusy = _aiBusy.asStateFlow()
+    private val _aiResult = MutableStateFlow<String?>(null)
+    val aiResult = _aiResult.asStateFlow()
+    private val _aiError = MutableStateFlow<String?>(null)
+    val aiError = _aiError.asStateFlow()
+
+    private fun aiTask(label: String, run: suspend () -> Unit) {
+        if (_aiBusy.value != null) return
+        _aiBusy.value = label
+        _aiError.value = null
         viewModelScope.launch {
-            _aiBusy.value = true
-            _aiError.value = null
             try {
-                _aiResult.value = analyzer.analyzeWithGlm()
+                run()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _aiError.value = e.message ?: "Не удалось выполнить запрос"
+                _aiError.value = WorkersAi.explain(e)
             } finally {
-                _aiBusy.value = false
+                _aiBusy.value = null
             }
+        }
+    }
+
+    fun configureWorkers(account: String, token: String) = aiTask("Сохраняю подключение…") {
+        try {
+            withContext(Dispatchers.IO) {
+                if (account.isEmpty() && token.isEmpty()) credentials.clear()
+                else credentials.save(account, token)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw com.fitpulse.app.ai.AnalysisFailure("Не удалось обновить настройки на телефоне. Проверь хранилище ключей.")
+        } finally {
+            _connected.value = credentials.configured()
+        }
+    }
+
+    fun prepareReview(days: Int, health: Boolean) = aiTask("Собираю сводку…") {
+        _aiResult.value = null
+        _review.value = analyzer.prepare(days, health)
+    }
+
+    fun clearReview() {
+        if (_aiBusy.value != null) return
+        _review.value = null
+        _aiResult.value = null
+        _aiError.value = null
+    }
+
+    fun sendReview(snapshot: Review) {
+        if (snapshot !== _review.value || _aiResult.value != null || !_connected.value) return
+        aiTask("Жду ответ GPT-OSS…") {
+            val (account, token) = withContext(Dispatchers.IO) { credentials.read() }
+            _aiResult.value = WorkersAi.request(account, token, snapshot.text)
         }
     }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.fitpulse.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt()?.let { 1_000_000 + it } ?: 12
-        versionName = "2.8.0"
+        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt()?.let { 1_000_000 + it } ?: 13
+        versionName = "2.8.1"
     }
     buildTypes {
         create("preview") {

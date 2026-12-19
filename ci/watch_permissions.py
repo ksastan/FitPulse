@@ -148,6 +148,19 @@ def check_ui(variant, package):
         tap(package, "Карта мышц", scroll=True)
         tap(package, "← Сегодня")
         wait_for_text(package, "Аэробная активность · ВОЗ")
+        tap(package, "Анализ")
+        tap(package, "Подключить бесплатно")
+        wait_for_text(package, "Открыть Workers AI")
+        tap(package, "Отмена")
+        tap(package, "365 дн.")
+        tap(package, "Подготовить запрос", scroll=True)
+        wait_for_text(package, "Посмотреть запрос")
+        screenshot("weekly-review")
+        tap(package, "Посмотреть запрос")
+        wait_for_text(package, "Текст запроса")
+        screenshot("review-preview")
+        tap(package, "Закрыть")
+        wait_for_text(package, "Посмотреть запрос")
     tap(package, "История")
     tap(package, "Изменить")
     tap(package, "Сохранить")
@@ -208,8 +221,8 @@ def check_health_provider():
     # Each UI suite launches MainActivity once in its own instrumentation process.
     # A second launch in the same process can reuse a finishing Android 15 task.
     timer = "com.fitpulse.app.RestTimerTest"
-    if "OK (3 tests)" not in instrument("-e", "notClass", timer):
-        raise AssertionError("Health Connect, journal transfer or program persistence tests did not pass")
+    if "OK (4 tests)" not in instrument("-e", "notClass", timer):
+        raise AssertionError("Credentials, Health Connect, journal transfer or program persistence tests did not pass")
     adb("shell", "am", "force-stop", "com.fitpulse.app")
     if not re.search(r"OK \(1 tests?\)", instrument("-e", "class", timer, "-e", "captureTimers", "true")):
         raise AssertionError("Rest timer test did not pass")

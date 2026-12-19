@@ -215,6 +215,13 @@ interface SessionDao {
     @Query("SELECT * FROM workout_sessions WHERE finishedAt IS NULL ORDER BY startedAt DESC LIMIT 1")
     suspend fun activeSession(): WorkoutSessionEntity?
 
+    @Query("SELECT * FROM workout_sessions WHERE startedAt >= :since AND finishedAt <= :untilTime ORDER BY startedAt DESC")
+    suspend fun reviewSessions(since: Long, untilTime: Long): List<WorkoutSessionEntity>
+
+    @Query("SELECT l.* FROM set_logs l JOIN workout_sessions s ON l.sessionId = s.id " +
+        "WHERE s.startedAt >= :since AND s.finishedAt <= :untilTime AND l.warmup = 0 ORDER BY l.timestamp")
+    suspend fun reviewLogs(since: Long, untilTime: Long): List<SetLogEntity>
+
     @Query("SELECT * FROM workout_sessions WHERE finishedAt IS NOT NULL ORDER BY startedAt DESC")
     fun finishedFlow(): Flow<List<WorkoutSessionEntity>>
 

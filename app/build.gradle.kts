@@ -15,8 +15,8 @@ android {
         minSdk = 26
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt()?.let { 1_000_000 + it } ?: 12
-        versionName = "2.8.0"
+        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt()?.let { 1_000_000 + it } ?: 13
+        versionName = "2.8.1"
     }
 
     buildTypes {
@@ -91,7 +91,7 @@ dependencies {
     // Health Connect — официальный канал данных Samsung Health / Galaxy Watch
     implementation("androidx.health.connect:connect-client:1.1.0-alpha10")
 
-    // GLM (OpenAI-совместимый API)
+    // Workers AI, Chat Completions
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
