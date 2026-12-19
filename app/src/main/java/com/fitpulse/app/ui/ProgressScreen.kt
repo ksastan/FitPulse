@@ -1,5 +1,14 @@
 package com.fitpulse.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.runtime.saveable.rememberSaveable
+
+import com.fitpulse.app.data.activitySport
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,7 +48,28 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 @Composable
-fun ProgressScreen(vm: AppViewModel) {
+fun ProgressScreen(vm: AppViewModel, history: Boolean = false) {
+    if (history) {
+        ProgressContent(vm, true)
+        return
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshHealth() }
+    var analytics by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = if (analytics) 1 else 0) {
+            Tab(selected = !analytics, onClick = { analytics = false }, text = { Text("Обзор") })
+            Tab(selected = analytics, onClick = { analytics = true }, text = { Text("Аналитика") })
+        }
+        if (analytics) AnalyticsScreen(vm) else ProgressContent(vm, false)
+    }
+}
+
+@Composable
+private fun ProgressContent(vm: AppViewModel, history: Boolean) {
+    val importMessage by vm.importMessage.collectAsState()
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) vm.importHistory(it)
+    }
     val sessions by vm.sessions.collectAsState()
     val allLogs by vm.allLogs.collectAsState()
     val bodyWeight by vm.bodyWeight.collectAsState()
@@ -52,18 +82,20 @@ fun ProgressScreen(vm: AppViewModel) {
     val finished = sessions.filter { it.finishedAt != null }.sortedBy { it.startedAt }
 
     // Объём каждой тренировки (сумма вес × повторения)
-    val volume = finished.takeLast(12).map { s ->
-        val v = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toFloat()
+    val volume = finished.filter { !it.activitySport.cardio }.takeLast(12).map { s ->
+        val v = allLogs.filter { it.sessionId == s.id && !it.warmup }.sumOf { it.weightKg * it.reps }.toFloat()
         Fmt.dateShort(LocalDate.parse(s.date)) to v
     }
 
     // e1RM (формула Эпли) по выбранному упражнению
-    val names = allLogs.map { it.exerciseName }.distinct()
+    val ids = finished.map { it.id }.toSet()
+    val completed = allLogs.filter { it.sessionId in ids }
+    val names = completed.map { it.exerciseName }.distinct()
     val e1rm = selected?.let { n ->
-        allLogs.filter { it.exerciseName == n }
+        completed.filter { it.exerciseName == n }
             .groupBy { it.sessionId }
             .mapNotNull { (_, logs) ->
-                val best = logs.maxByOrNull { it.weightKg * (1.0 + it.reps / 30.0) }
+                val best = logs.filterNot { it.warmup }.maxByOrNull { it.weightKg * (1.0 + it.reps / 30.0) }
                 best?.let { b -> b.timestamp to (b.weightKg * (1.0 + b.reps / 30.0)).toFloat() }
             }
             .sortedBy { it.first }
@@ -81,21 +113,25 @@ fun ProgressScreen(vm: AppViewModel) {
     ) {
         item {
             Text(
-                "Прогресс",
-                fontSize = 26.sp,
+                if (history) "История" else "Прогресс",
+                fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 18.dp)
             )
             Text(
-                "Объём тренировок, расчётный максимум (e1RM) и вес тела",
+                if (history) "Подходы, интервалы отдыха и пульс" else "Активность, силовые показатели и пульс",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
             )
         }
 
-        item {
+        if (!history) item {
+            val health by vm.healthUi.collectAsState()
+            ActivityCard(finished, health, vm::refreshHealth)
+        }
+        if (!history) item {
             SectionCard("Вес тела") {
                 if (weightPoints.size >= 2) {
                     LineChart(weightPoints)
@@ -125,11 +161,11 @@ fun ProgressScreen(vm: AppViewModel) {
             }
         }
 
-        item {
-            SectionCard("Объём тренировок, кг (вес × повторения)") {
+        if (!history) item {
+            SectionCard("Объём силовых, кг (вес × повторения)") {
                 if (volume.isEmpty()) {
                     Text(
-                        "Ещё нет завершённых тренировок.",
+                        "Ещё нет завершённых силовых тренировок.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -139,7 +175,7 @@ fun ProgressScreen(vm: AppViewModel) {
             }
         }
 
-        item {
+        if (!history) item {
             SectionCard("Прогресс по упражнению (e1RM, кг)") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -161,29 +197,71 @@ fun ProgressScreen(vm: AppViewModel) {
             }
         }
 
-        item {
+        if (!history) item {
+            val name = selected ?: completed.lastOrNull()?.exerciseName
+            val message by vm.syncMessage.collectAsState()
+            SectionCard("Пульс в упражнении") {
+                TextButton(onClick = { pickExercise = true }) { Text(name ?: "Выбрать упражнение") }
+                val logs = completed.filter { it.exerciseName == name && it.avgHr != null }
+                val points = finished.mapNotNull { session ->
+                    val group = logs.filter { it.sessionId == session.id }
+                    if (group.isEmpty()) null else {
+                        val mean = group.sumOf { it.avgHr!! * (it.samples ?: 1) }.toFloat() /
+                            group.sumOf { it.samples ?: 1 }
+                        Triple(Fmt.dateShort(LocalDate.parse(session.date)), mean, group.maxOf { it.maxHr ?: it.avgHr!! })
+                    }
+                }.takeLast(12)
+                if (points.size > 1) LineChart(points.map { it.first to it.second }, lineColor = MaterialTheme.colorScheme.tertiary)
+                points.asReversed().forEach { (date, mean, peak) ->
+                    Text("$date · средний ${mean.toInt()} · пик $peak уд/мин", fontSize = 13.sp)
+                }
+                Text("Только во время подходов. Прочерк означает, что измерений нет. После синхронизации Samsung Health можно обновить последние 12 тренировок.", fontSize = 12.sp)
+                TextButton(onClick = vm::refreshPulse) { Text("Обновить пульс с часов") }
+                if (message.isNotEmpty()) Text(message, fontSize = 12.sp)
+            }
+        }
+        if (history) item {
             SectionCard("История тренировок") {
+                if (importMessage.isNotEmpty()) Text(importMessage, fontSize = 14.sp)
                 if (finished.isEmpty()) {
+                    TextButton(onClick = { importFile.launch(arrayOf("*/*")) }) {
+                        Text("Перенести журнал из файла FitPulse")
+                    }
                     Text(
-                        "Ещё нет завершённых тренировок.",
+                        "Выбери свой файл fitpulse-history.json до первой тренировки и записи веса.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                finished.asReversed().take(8).forEach { s ->
-                    val vol = allLogs.filter { it.sessionId == s.id }.sumOf { it.weightKg * it.reps }.toInt()
-                    val hr = s.avgHr?.let { " · пульс ${s.minHr}/${it}/${s.maxHr}" } ?: ""
+                finished.asReversed().forEach { s ->
+                    var expanded by remember(s.id) { mutableStateOf(false) }
+                    val vol = allLogs.filter { it.sessionId == s.id && !it.warmup }.sumOf { it.weightKg * it.reps }.toInt()
+                    val hr = s.avgHr?.let { " · средний $it · пик ${s.maxHr} уд/мин" } ?: ""
                     Column(Modifier.padding(vertical = 6.dp)) {
                         Text(
-                            "${Fmt.dateShort(LocalDate.parse(s.date))} · ${dayNames[s.dayId] ?: "Тренировка"}",
+                            "${Fmt.dateShort(LocalDate.parse(s.date))} · ${s.planName ?: dayNames[s.dayId] ?: "Тренировка"}",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            "${s.durationMin} мин · объём $vol кг$hr",
+                            "${s.durationMin} мин" + (if (s.activitySport.cardio) "" else " · объём $vol кг") + hr,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        s.effort?.let { Text("Усилие · $it из 10", fontSize = 13.sp) }
+                        s.gameNote?.let { Text(it, fontSize = 13.sp) }
+                        val sessionLogs = completed.filter { it.sessionId == s.id }
+                        HistoryActions(vm, s, sessionLogs)
+                        if (sessionLogs.isNotEmpty()) TextButton(onClick = { expanded = !expanded }) {
+                            Text(if (expanded) "Свернуть" else "Подходы и пульс")
+                        }
+                        if (expanded) sessionLogs.forEach { log ->
+                            if (log.warmup) Hint("Разминка")
+                            Text("${log.exerciseName} · ${Fmt.kg(log.weightKg)} кг × ${log.reps}", fontSize = 14.sp)
+                            val pause = log.restBeforeSec?.let { Fmt.min(it) } ?: "—"
+                            Text("Пауза до · $pause   Ср/пик · ${log.avgHr ?: "—"}/${log.maxHr ?: "—"}",
+                                color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
+                        }
                     }
                 }
             }

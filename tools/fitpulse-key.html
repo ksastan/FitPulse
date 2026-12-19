@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>FitPulse · Постоянный ключ APK</title>
+<style>
+*{box-sizing:border-box}body{background:#0e1116;color:#edf2f8;margin:0;font:16px/1.5 system-ui}
+main{max-width:640px;margin:auto;padding:32px 18px}h1{line-height:1.15;font-size:30px}
+article{background:#1a212c;padding:18px;border:1px solid #334053;border-radius:20px;margin-top:18px}
+strong{color:#ff936d}code{color:#70bfef;overflow-wrap:anywhere}button,textarea{width:100%;border:0;border-radius:12px;padding:13px;font:inherit;margin:5px 0}
+button{color:#210900;background:#ff794c;font-weight:650;cursor:pointer}button:disabled{opacity:.55}
+textarea{background:#0e1116;color:#fff;font:14px monospace;word-break:break-all}output{color:#75e8ab}summary{cursor:pointer}
+</style>
+<main>
+<strong>FitPulse · Android + Wear OS</strong>
+<h1>Постоянный ключ подписи</h1>
+Открой сохранённый файл на своём устройстве. Страница работает без сети. Сгенерируй ключ один раз. Если уже есть резервная копия, используй её.
+<article>
+<button id="create">Создать ключ RSA 3072</button>
+<output id="status" role="status"></output>
+<section id="result" hidden>
+<p>Сохрани значение в менеджере паролей. Оно даёт право подписывать обновления. Не отправляй его в чат и не сохраняй в Git.</p>
+<button id="copy">Скопировать ключ</button>
+<details><summary>Показать для ручного копирования</summary>
+<textarea id="key" rows="5" readonly spellcheck="false" aria-label="Закрытый ключ"></textarea></details>
+<p>Контрольная сумма открытого ключа SHA-256</p>
+<code id="fingerprint"></code>
+</section>
+</article>
+<article>
+<strong>GitHub → ksastan/FitPulse</strong>
+<p>Открой Settings → Environments → release → Environment secrets → Add environment secret.</p>
+Имя секрета<br><code>FITPULSE_SIGNING_KEY</code>
+<p>В поле Value вставь скопированный ключ. Нажми Add secret. Убедись, что есть резервная копия. Затем закрой эту страницу и очисти буфер обмена.</p>
+</article>
+</main>
+<script>
+const el = id => document.getElementById(id);
+el('create').onclick = async () => {
+  el('create').disabled = true;
+  el('status').textContent = 'Генерация ключа…';
+  try {
+    const keys = await crypto.subtle.generateKey({
+      name: 'RSASSA-PKCS1-v1_5', modulusLength: 3072,
+      publicExponent: new Uint8Array([1,0,1]), hash: 'SHA-256'
+    }, true, ['sign','verify']);
+    const spki = await crypto.subtle.exportKey('spki', keys.publicKey);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',spki));
+    el('fingerprint').textContent = Array.from(digest, b=>b.toString(16).padStart(2,'0')).join('');
+    const pkcs8 = await crypto.subtle.exportKey('pkcs8',keys.privateKey);
+    el('key').value = btoa(String.fromCharCode(...new Uint8Array(pkcs8)));
+    el('result').hidden = false;
+    el('create').hidden = true;
+    el('status').textContent = 'Ключ создан. При закрытии страницы он исчезнет.';
+  } catch {
+    el('status').textContent = 'Открой скачанный HTML-файл в актуальном Chrome, Firefox или Edge на компьютере.';
+    el('create').disabled = false;
+  }
+};
+el('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(el('key').value);
+    el('status').textContent = 'Скопировано. Сохрани ключ в менеджере паролей и GitHub.';
+  } catch {
+    el('key').parentElement.open = true;
+    el('key').select();
+    el('status').textContent = 'Скопируй выделенный текст вручную.';
+  }
+};
+</script>
+</html>

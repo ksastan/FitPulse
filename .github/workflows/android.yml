@@ -1,0 +1,209 @@
+name: FitPulse Android
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signing-config:
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/training-coach' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: {}
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Check release signing configuration without exposing credentials
+        id: check
+        env:
+          CONFIGURED: ${{ secrets.FITPULSE_SIGNING_KEY != '' }}
+        run: |
+          echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
+          if [[ "$CONFIGURED" != true ]]; then
+            echo "::warning::Permanent signing awaits FITPULSE_SIGNING_KEY in the release environment. Debug builds are temporary."
+            if [[ "$GITHUB_REF" == refs/tags/* ]]; then exit 1; fi
+          fi
+
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: "platforms;android-35 build-tools;34.0.0 platform-tools"
+      - name: Download Gradle with retries
+        run: ./gradlew --version || (sleep 10 && ./gradlew --version) || (sleep 30 && ./gradlew --version)
+      - name: Test, lint and build
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug :app:assembleDebugAndroidTest assembleDebug assemblePreview assembleRelease
+      - name: Check database migration
+        run: python3 ci/migration_test.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+            wear/build/reports/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitPulse-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitPulse-preview
+          path: app/build/outputs/apk/preview/app-preview.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitPulse-androidTest
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 1
+      - name: Check phone and watch signatures and prepare pairs
+        run: |
+          set -euo pipefail
+          signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          for variant in debug preview release; do
+            mkdir -p "pairs/$variant"
+            for module in app wear; do
+              suffix=""
+              if [ "$variant" = release ]; then suffix="-unsigned"; fi
+              cp "$module/build/outputs/apk/$variant/$module-$variant$suffix.apk" "pairs/$variant/$module.apk"
+            done
+            if [ "$variant" != release ]; then
+              for module in app wear; do
+                "$signer" verify --print-certs "pairs/$variant/$module.apk" | grep 'certificate SHA-256 digest' > "$module.cert"
+              done
+              diff app.cert wear.cert
+            fi
+          done
+      - name: Test release pair twice using a disposable key and reject a wrong pin
+        run: /usr/bin/python3 ci/sign_pair.py --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: temporary-FitPulse-phone-watch
+          path: pairs/debug/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: temporary-FitPulse-preview-phone-watch
+          path: pairs/preview/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: unsigned
+          path: pairs/release/
+          if-no-files-found: error
+          retention-days: 1
+
+  watch-permissions:
+    needs: verify
+    # Exercise the actual Android permission flow once per push, including PR branches.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: FitPulse-debug
+          path: app/build/outputs/apk/debug
+      - uses: actions/download-artifact@v4
+        with:
+          name: FitPulse-preview
+          path: app/build/outputs/apk/preview
+      - uses: actions/download-artifact@v4
+        with:
+          name: FitPulse-androidTest
+          path: test-apk
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: "platform-tools emulator"
+      - name: Enable hardware acceleration for the emulator
+        run: sudo chown "$(id -un)" /dev/kvm
+      - name: Check Today, WHO activity, muscle map, workouts and Health Connect on Android 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          profile: pixel_6
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 ci/watch_permissions.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FitPulse-timers-Android15
+          path: timer-screenshots/*.png
+          if-no-files-found: error
+  sign:
+    needs: [signing-config, verify, watch-permissions]
+    if: needs.signing-config.outputs.configured == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+          path: pairs/release
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: "build-tools;34.0.0"
+      - name: Sign and verify Stable APKs
+        env:
+          FITPULSE_SIGNING_KEY: ${{ secrets.FITPULSE_SIGNING_KEY }}
+          FITPULSE_CERT_SHA256: ${{ vars.FITPULSE_CERT_SHA256 }}
+        run: /usr/bin/python3 ci/sign_pair.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitPulse-Stable-phone-watch
+          path: signed/
+          if-no-files-found: error
+
+  release:
+    needs: sign
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FitPulse-Stable-phone-watch
+      - name: Publish the verified pair to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" FitPulse.apk FitPulse-Wear.apk SHA256SUMS certificate.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "FitPulse Stable $GITHUB_REF_NAME"

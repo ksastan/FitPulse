@@ -19,37 +19,39 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFFFF4D6D),
-    onPrimary = Color(0xFFFFFFFF),
+    primary = Color(0xFFFF6A3D),
+    onPrimary = Color(0xFF210A00),
     primaryContainer = Color(0xFF3D1522),
     onPrimaryContainer = Color(0xFFFFD9DE),
-    secondary = Color(0xFF4DA3FF),
+    secondary = Color(0xFF58A6FF),
     onSecondary = Color(0xFF002F63),
     secondaryContainer = Color(0xFF123B66),
     onSecondaryContainer = Color(0xFFD6E8FF),
-    tertiary = Color(0xFF35D0A5),
+    tertiary = Color(0xFF34D17B),
     onTertiary = Color(0xFF00382B),
     tertiaryContainer = Color(0xFF0F4536),
     onTertiaryContainer = Color(0xFFBFF5E3),
-    background = Color(0xFF10141A),
-    onBackground = Color(0xFFE6EAF0),
-    surface = Color(0xFF171C24),
-    onSurface = Color(0xFFE6EAF0),
-    surfaceVariant = Color(0xFF222834),
-    onSurfaceVariant = Color(0xFFA8B0BD),
-    outline = Color(0xFF3A4250),
-    error = Color(0xFFFFB4AB)
+    background = Color(0xFF0E1116),
+    onBackground = Color(0xFFE9EDF4),
+    surface = Color(0xFF1A212C),
+    onSurface = Color(0xFFE9EDF4),
+    surfaceVariant = Color(0xFF222C3B),
+    onSurfaceVariant = Color(0xFF97A3B8),
+    outline = Color(0xFF2B3547),
+    error = Color(0xFFFF5D6C)
 )
 
 @Composable
 fun FitPulseTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Dark, content = content)
+    val rounded = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    MaterialTheme(colorScheme = Dark, shapes = androidx.compose.material3.Shapes(
+        medium = rounded, large = rounded), content = content)
 }
 
 object DayColors {
-    val gym = Color(0xFFFF4D6D)
-    val tennis = Color(0xFF4DA3FF)
-    val rest = Color(0xFF35D0A5)
+    val gym = Color(0xFFFF6A3D)
+    val cardio = Color(0xFF58A6FF)
+    val rest = Color(0xFF34D17B)
 }
 
 /** Секционная карточка с заголовком — общий блок для всех вкладок. */
@@ -57,6 +59,7 @@ object DayColors {
 fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Dark.outline),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.padding(16.dp)) {

@@ -13,3 +13,15 @@ captures/
 *.apk
 *.aab
 *.keystore
+.kotlin/
+
+# Local signing credentials and personal exports
+*.p12
+*.jks
+*.pk8
+*.pem
+*.key
+*.keystore.b64
+*.fitpulse
+*.idsig
+fitpulse-history*.json

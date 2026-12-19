@@ -41,31 +41,6 @@ fun <T> StateFlow<T>.collectAsStateSafe(): State<T> = collectAsState()
 @Composable
 fun Modifier.horizontalScrollCompat(): Modifier = this.horizontalScroll(rememberScrollState())
 
-/** Карточка-секция с заголовком. */
-@Composable
-fun SectionCard(
-    title: String,
-    subtitle: String = "",
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.height(10.dp))
-            content()
-        }
-    }
-}
 
 /** Цветной чип-метка (замена упражнения и т.п.). */
 @Composable

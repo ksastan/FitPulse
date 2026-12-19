@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "FitPulse"
-include(":app")
+include(":app", ":wear")

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="660" viewBox="0 0 1040 660" role="img" aria-labelledby="name description">
+  <title id="name">FitPulse. Предложение для плана, подхода и часов</title>
+  <desc id="description">Учебные значения. Сегодня силовая тренировка, за неделю учтено 80 из 150 минут. На втором экране виден прошлый подход, на часах можно записать повторения.</desc>
+  <style>
+    text{font-family:'DejaVu Sans',sans-serif;font-size:15px;fill:#e9edf4}
+    .muted{fill:#abb8ca;font-size:13px}.label{font-weight:bold;font-size:12px;letter-spacing:1.5px}
+    .title{font-weight:bold;font-size:23px}.bold{font-weight:bold}.big{font-size:38px;font-weight:bold}
+    .orange{fill:#ff805a}.blue{fill:#76b9ff}.green{fill:#59de9b}.dark{fill:#210a00;font-weight:bold}
+    .card{fill:#1a212c;stroke:#2b3547}.screen{fill:#0e1116;stroke:#344052;stroke-width:2}
+  </style>
+  <rect width="1040" height="660" rx="24" fill="#121821"/>
+  <g transform="translate(24 0)">
+    <text class="label orange" y="36">01   ДО ТРЕНИРОВКИ</text>
+    <rect class="screen" y="58" width="322" height="572" rx="28"/>
+    <text x="20" y="103" class="title">Сегодня</text>
+    <text x="301" y="102" text-anchor="end" class="muted">Пятница</text>
+    <rect x="16" y="125" width="290" height="184" rx="17" class="card"/>
+    <text x="31" y="155" class="label orange">ЗАЛ Б   /   40 МИН</text>
+    <text x="31" y="182" class="bold">Спина, грудь и ноги</text>
+    <text x="31" y="203" class="muted">5 упражнений · 13 подходов</text>
+    <rect x="30" y="222" width="262" height="42" rx="13" fill="#ff6a3d"/>
+    <text x="161" y="249" text-anchor="middle" class="dark">Начать тренировку</text>
+    <text x="40" y="290" class="blue">Есть 25 мин</text><text x="198" y="290" class="blue">Перенести</text>
+    <rect x="16" y="323" width="290" height="173" rx="17" class="card"/>
+    <text x="31" y="352" class="bold">За неделю</text><text x="290" y="352" text-anchor="end" class="muted">Пн – Вс</text>
+    <text x="31" y="382">Силовые  1/2</text><text x="290" y="382" text-anchor="end" class="green">Игра  1/1</text>
+    <text x="31" y="418" class="title blue">80</text><text x="74" y="418">из 150 мин кардио</text>
+    <rect x="31" y="432" width="260" height="8" rx="4" fill="#344052"/>
+    <rect x="31" y="432" width="139" height="8" rx="4" fill="#58a6ff"/>
+    <text x="31" y="463" class="muted">40 мин умеренно + 20 мин</text>
+    <text x="31" y="481" class="muted">интенсивно с коэффициентом 2</text>
+    <rect x="16" y="510" width="290" height="102" rx="17" fill="#142a41"/>
+    <text x="31" y="539" class="bold">Ноги — один день в плане</text>
+    <text x="31" y="564" class="muted">Можно распределить на два дня.</text>
+    <text x="31" y="591" class="blue">Посмотреть замены  →</text>
+  </g>
+  <g transform="translate(365 0)">
+    <text class="label orange" y="36">02   ВО ВРЕМЯ ПОДХОДА</text>
+    <rect class="screen" y="58" width="322" height="572" rx="28"/>
+    <text x="20" y="103" class="title">Тяга штанги</text>
+    <text x="20" y="128" class="muted">Упражнение 1 из 5 · 8–10 повторов</text>
+    <rect x="16" y="149" width="290" height="120" rx="17" fill="#38231f"/>
+    <text x="31" y="177" class="label orange">ПОДХОД 3 ИЗ 3</text>
+    <text x="31" y="229" class="big">00:34</text>
+    <text x="289" y="222" text-anchor="end" class="title orange">♥ 136</text>
+    <text x="289" y="246" text-anchor="end" class="muted">уд/мин · часы</text>
+    <text x="20" y="304" class="muted">Подход</text>
+    <text x="155" y="304" text-anchor="middle" class="muted">Прошлый раз</text>
+    <text x="260" y="304" text-anchor="middle" class="muted">Сегодня</text>
+    <path d="M20 318H302 M20 356H302 M20 394H302" stroke="#293342"/>
+    <text x="41" y="343">1</text><text x="155" y="343" text-anchor="middle">40 × 10</text><text x="260" y="343" text-anchor="middle" class="green">40 × 10</text>
+    <text x="41" y="381">2</text><text x="155" y="381" text-anchor="middle">40 × 9</text><text x="260" y="381" text-anchor="middle" class="green">40 × 10</text>
+    <rect x="17" y="398" width="288" height="36" rx="9" fill="#1a212c"/>
+    <text x="41" y="422" class="orange">3</text><text x="155" y="422" text-anchor="middle">40 × 8</text><text x="260" y="422" text-anchor="middle" class="orange">40 × 9</text>
+    <text x="20" y="469" class="muted">Вес, кг</text><text x="174" y="469" class="muted">Повторы</text>
+    <rect x="18" y="481" width="134" height="48" rx="13" class="card"/><rect x="170" y="481" width="134" height="48" rx="13" class="card"/>
+    <text x="85" y="512" class="bold" text-anchor="middle">−     40     +</text>
+    <text x="237" y="512" class="bold" text-anchor="middle">−      9      +</text>
+    <rect x="18" y="552" width="286" height="54" rx="14" fill="#ff6a3d"/>
+    <text x="161" y="584" text-anchor="middle" class="dark">Завершить и записать</text>
+  </g>
+  <g transform="translate(862 0)" text-anchor="middle">
+    <text class="label orange" y="36">03   GALAXY WATCH</text>
+    <rect x="-76" y="83" width="152" height="438" rx="36" fill="#212b39"/>
+    <circle cy="302" r="151" stroke="#485464" stroke-width="2" fill="#202936"/>
+    <circle cy="302" r="141" fill="#080b0f"/>
+    <path d="M-112 238 A129 129 0 0 1 112 238" fill="none" stroke="#ff6a3d" stroke-linecap="round" stroke-width="6"/>
+    <text y="222" class="bold">Тяга штанги</text><text y="245" class="muted">3 из 3 · 40 кг</text>
+    <text y="284" class="title">00:34</text><text y="309" class="orange">♥ 136</text>
+    <circle cx="-71" cy="339" r="21" fill="#222c3b"/><circle cx="71" cy="339" r="21" fill="#222c3b"/>
+    <text x="-71" y="346" class="title">−</text><text x="71" y="346" class="title">+</text>
+    <text y="348" class="title">9</text>
+    <rect x="-71" y="369" width="142" height="40" rx="20" fill="#ff6a3d"/>
+    <text y="394" class="dark">Записать</text>
+    <text y="562" class="bold">Телефон остаётся в сумке</text>
+    <text y="589" class="muted">Значения для примера.</text>
+    <text y="609" class="muted">Макет будущей версии.</text>
+  </g>
+</svg>
